@@ -869,7 +869,7 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
-    st.caption("A simple memory for what was done in your home, when it is next due, and who you trusted.")
+    st.caption("A simple memory for what was done in your home and when it's next due.")
     if st.button("Load an example home", type="primary"):
         replace_with_example(st.session_state, today)
         st.session_state["editing_index"] = None
