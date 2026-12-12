@@ -37,11 +37,12 @@ from diary.state import (
 )
 
 # Last done is always teal. Next due follows the job status.
-_LAST_DONE = "#0E5E63"
-_OVERDUE_OR_DUE = "#E8553F"
-_DUE_SOON = "#B7791F"
-_NOT_NEEDED = "#5A6577"
-_MUTED = "#6B7280"
+_LAST_DONE = "#111111"
+_OVERDUE_OR_DUE = "#D93025"
+_DUE_SOON = "#B26A00"
+_NOT_NEEDED = "#6B6B6B"
+_NO_REMINDER = "#9E9E9E"
+_MUTED = "#9E9E9E"
 _SAFETY_LINE = "If anyone is in danger, call 112"
 _PASTE_HINT = (
     "Paste a booking confirmation, invoice text "
@@ -114,7 +115,7 @@ _HELP_EXAMPLES = (
     "I smell gas near the geyser",
 )
 _DOTS_LINE = (
-    "Teal dots are the last service. Coral is overdue or due today. "
+    "Black dots are the last service. Red is overdue or due today. "
     "Amber is coming soon. Grey is later. The dashed line is today."
 )
 
@@ -131,20 +132,21 @@ def _due_swatch(status_label: str) -> str:
 def _status_badge_html(status_label: str) -> str:
     """Render an inline status pill with colour plus text."""
     if status_label.startswith("Overdue") or status_label in {"Due today", "Suggested for today"}:
-        dot, bg, fg = _OVERDUE_OR_DUE, "#FDECE9", "#9B2C1D"
+        colour = _OVERDUE_OR_DUE
     elif status_label.startswith("Due in") or status_label.startswith("Suggested in"):
-        dot, bg, fg = _DUE_SOON, "#FDF5E6", "#8A5A10"
+        colour = _DUE_SOON
     elif status_label == "Not needed yet":
-        dot, bg, fg = _NOT_NEEDED, "#EEF1F5", "#384252"
+        colour = _NOT_NEEDED
     else:
-        dot, bg, fg = _MUTED, "#F3F4F6", "#4B5563"
+        colour = _NO_REMINDER
 
     safe = html.escape(status_label)
     return (
-        f'<span style="display:inline-flex;align-items:center;gap:0.35rem;'
-        f'padding:0.2rem 0.6rem;border-radius:999px;background:{bg};color:{fg};'
-        f'font-size:0.85rem;font-weight:600;border:1px solid {dot}40;">'
-        f'<span style="color:{dot};font-size:0.75rem;">●</span>{safe}</span>'
+        f'<span style="display:inline-flex;align-items:center;gap:0.4rem;'
+        f'padding:0.15rem 0.55rem;border-radius:999px;background:#FFFFFF;color:{colour};'
+        f'font-size:0.85rem;font-weight:600;border:1px solid {colour};">'
+        f'<span style="width:8px;height:8px;border-radius:50%;background:{colour};'
+        f'display:inline-block;"></span>{safe}</span>'
     )
 
 
@@ -202,7 +204,7 @@ def _render_timeline(jobs: list[dict], today: date) -> None:
 
     today_rule = (
         alt.Chart(today_df)
-        .mark_rule(color="#1565C0", strokeDash=[5, 4], strokeWidth=2)
+        .mark_rule(color="#111111", strokeDash=[5, 4], strokeWidth=2)
         .encode(
             x=alt.X("today:T", scale=x_scale),
             tooltip=[alt.Tooltip("label:N", title="Reference")],
@@ -211,7 +213,7 @@ def _render_timeline(jobs: list[dict], today: date) -> None:
 
     today_label = (
         alt.Chart(today_df)
-        .mark_text(align="left", dx=5, dy=-8, color="#1565C0", fontWeight="bold")
+        .mark_text(align="left", dx=5, dy=-8, color="#111111", fontWeight="bold")
         .encode(
             x=alt.X("today:T", scale=x_scale),
             text="label:N",
@@ -687,8 +689,9 @@ def _render_advice_card(card: dict) -> None:
     )
     st.markdown(
         (
-            f'<div style="border:1px solid #E6E8EC;border-left:6px solid {border};'
-            f'border-radius:12px;padding:0.9rem 1rem;margin:0.5rem 0;">'
+            f'<div style="background:#FFFFFF;border:1px solid #E5E5E5;'
+            f'border-left:3px solid {border};'
+            f'border-radius:12px;padding:16px;margin:0.5rem 0;">'
             f'<div style="font-size:1.35rem;font-weight:700;margin-bottom:0.35rem;">{_esc(title)}</div>'
             f'<div style="margin-bottom:0.5rem;">{_esc(headline)}</div>'
             f"{step_html}"
@@ -834,32 +837,55 @@ def _inject_layout() -> None:
         <style>
         html, body, .stApp, [data-testid="stMarkdownContainer"] {
           font-size: 16px;
+          color: #111111;
         }
-        .block-container { padding-top: 1.25rem; }
-        .uc-header {
-          background: #0E5E63;
-          color: #FFFFFF;
-          border-radius: 12px;
-          padding: 28px 26px 22px;
-          margin-bottom: 0.85rem;
-          overflow: visible;
+        .block-container {
+          padding-top: 2.75rem;
+          padding-bottom: 1.5rem;
+          max-width: 1040px;
         }
-        .uc-header h1 {
-          font-size: 1.8rem;
+        h1, .uc-title {
+          color: #111111 !important;
           font-weight: 700;
+          font-size: 2rem;
           line-height: 1.2;
-          margin-top: 0;
-          margin-bottom: 0;
-          color: #FFFFFF;
+          margin-top: 0 !important;
+          margin-bottom: 0.35rem;
         }
         .uc-steps {
-          background: #F3F7F7;
-          color: #13233A;
-          border-radius: 10px;
-          padding: 0.8rem 1rem;
-          margin: 0.4rem 0 1rem;
-          line-height: 1.45;
+          display: flex;
+          gap: 12px;
+          margin: 0.75rem 0 1.75rem;
+        }
+        .uc-step {
+          flex: 1;
+          background: #F5F5F5;
+          color: #111111;
+          border-radius: 12px;
+          padding: 12px 16px;
+          font-size: 0.95rem;
           font-weight: 600;
+          line-height: 1.4;
+        }
+        [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {
+          background: #FFFFFF !important;
+          border: 1px solid #E5E5E5 !important;
+          border-radius: 12px !important;
+          padding: 16px !important;
+        }
+        button[data-testid="stBaseButton-primary"] {
+          background-color: #111111 !important;
+          color: #FFFFFF !important;
+          border: 1px solid #111111 !important;
+          border-radius: 10px !important;
+        }
+        button[data-testid="stBaseButton-primary"]:hover {
+          background-color: #333333 !important;
+          color: #FFFFFF !important;
+          border-color: #333333 !important;
+        }
+        button[data-testid="stBaseButton-secondary"] {
+          border-radius: 10px !important;
         }
         .st-key-try_example button,
         .st-key-add_first button,
@@ -867,11 +893,16 @@ def _inject_layout() -> None:
           min-height: 3.25rem;
           font-weight: 700;
         }
+        .uc-footer {
+          color: #9E9E9E;
+          font-size: 0.85rem;
+          margin-top: 2.75rem;
+          padding-top: 1rem;
+        }
         @media (max-width: 700px) {
           .block-container { padding-left: 0.75rem; padding-right: 0.75rem; }
-          .uc-header { padding: 28px 18px 22px; }
-          .uc-header h1 { font-size: 1.45rem; }
-          .uc-steps { font-size: 1rem; }
+          h1, .uc-title { font-size: 1.6rem; }
+          .uc-steps { flex-direction: column; }
           [data-testid="stHorizontalBlock"] { flex-direction: column; }
           [data-testid="stHorizontalBlock"] > div {
             width: 100% !important;
@@ -989,17 +1020,16 @@ def main() -> None:
         st.session_state["nav"] = "My home"
     _inject_layout()
 
-    st.markdown(
-        """
-        <div class="uc-header">
-          <h1>UC Home Diary</h1>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    st.markdown('<h1 class="uc-title">UC Home Diary</h1>', unsafe_allow_html=True)
     st.caption("A simple memory for what was done in your home and when it's next due.")
     st.markdown(
-        '<div class="uc-steps">1. Add what was serviced → 2. See what\'s due next → 3. Ask when something breaks</div>',
+        """
+        <div class="uc-steps">
+          <div class="uc-step">1. Add what was serviced</div>
+          <div class="uc-step">2. See what's due next</div>
+          <div class="uc-step">3. Ask when something breaks</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
     _render_example_banner()
@@ -1034,6 +1064,11 @@ def main() -> None:
         _render_add_tab(jobs, today, llm)
     else:
         _render_helper_tab(jobs, today, llm)
+
+    st.markdown(
+        '<p class="uc-footer">Concept prototype for a product case study. Not affiliated with Urban Company.</p>',
+        unsafe_allow_html=True,
+    )
 
 
 if __name__ == "__main__":
