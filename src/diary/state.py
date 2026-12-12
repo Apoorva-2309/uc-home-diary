@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Iterable, MutableMapping
 from datetime import date
 
+from diary.checklist import build_move_in_jobs
 from diary.due import prepare_job
 from diary.example import example_jobs
 
@@ -70,3 +71,17 @@ def replace_with_example(session: MutableMapping, today: date) -> list[dict]:
     jobs = example_jobs(today)
     session[JOBS_KEY] = jobs
     return list(jobs)
+
+
+def apply_checklist(
+    session: MutableMapping,
+    selected_keys: Iterable[str],
+    move_in_date: date,
+    today: date,
+) -> list[dict]:
+    """Save only ticked move-in items via `add_job(..., move_in=True)`."""
+    planned = build_move_in_jobs(selected_keys, move_in_date, today)
+    saved: list[dict] = []
+    for job in planned:
+        saved.append(add_job(session, job, today, move_in=True))
+    return saved
