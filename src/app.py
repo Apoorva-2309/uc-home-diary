@@ -82,11 +82,40 @@ _MARKER_COLOURS = {
     "Due soon": _DUE_SOON,
     "Not needed yet": _NOT_NEEDED,
 }
-_LEGEND = (
-    (_LAST_DONE, "Last done", "The date the job was completed."),
-    (_OVERDUE_OR_DUE, "Overdue or due", "Next date is today or already past."),
-    (_DUE_SOON, "Due soon", "Next date is inside the soon window (due in a few days)."),
-    (_NOT_NEEDED, "Not needed yet", "A later next date. Too early to treat it as due."),
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_PLAIN_CYCLE = {
+    "ac": "ACs usually need a service every 6 months",
+    "ro": "RO filters are usually changed about every 6 months",
+    "wm": "A washing machine is usually serviced about every 6 months",
+    "fridge": "A fridge is usually serviced about once a year",
+    "geyser": "A geyser is usually descaled about once a year",
+    "chimney": "A kitchen chimney is usually cleaned about every 6 months",
+    "tank": "A water tank is usually cleaned about every 6 months",
+    "pest": "Pest treatment usually wears off in about 3 months",
+    "deep": "A full home clean is usually once a year",
+    "sofa": "Sofa cleaning is usually once a year",
+    "bath": "A bathroom job is done when you need it",
+    "salon": "This visit has no fixed repeat",
+    "thread": "Threading is usually repeated about every 3 weeks",
+    "wax": "Waxing is usually repeated about every 4 weeks",
+    "facial": "A facial is usually repeated about every 5 weeks",
+    "hairspa": "A hair spa is usually repeated about every 6 weeks",
+    "haircut": "A haircut is usually repeated about every 7 weeks",
+    "manipedi": "A manicure or pedicure is usually repeated about every 4 weeks",
+    "plumb": "A plumbing visit is usually a one-off repair",
+    "elec": "An electrical visit is usually a one-off repair",
+    "carp": "A carpentry visit is usually a one-off job",
+    "other": "This has no usual repeat",
+}
+_PASTE_EXAMPLE = "AC service done 12 Oct by Ravi from Urban Company, 30-day warranty"
+_HELP_EXAMPLES = (
+    "AC not cooling at all",
+    "Bathroom tap drips slightly at night",
+    "I smell gas near the geyser",
+)
+_DOTS_LINE = (
+    "Teal dots are the last service. Coral is overdue or due today. "
+    "Amber is coming soon. Grey is later. The dashed line is today."
 )
 
 
@@ -120,9 +149,8 @@ def _status_badge_html(status_label: str) -> str:
 
 
 def _render_timeline(jobs: list[dict], today: date) -> None:
-    st.subheader("Timeline (6 months back to 6 months ahead)")
+    st.caption(_DOTS_LINE)
     if not jobs:
-        st.info("Add a job below or click **Load an example home** to see your timeline.")
         return
 
     view = timeline(jobs, today)
@@ -142,13 +170,13 @@ def _render_timeline(jobs: list[dict], today: date) -> None:
                 "kind": "Last done" if e["event"] == "Last done" else "Next due",
                 "swatch": "Last done" if e["event"] == "Last done" else _due_swatch(e["status"]),
                 "date": e["date"].isoformat(),
-                "date_label": e["date"].isoformat(),
+                "date_label": _pretty(e["date"]),
                 "status": e["status"],
             }
             for e in events
         ]
     )
-    today_df = pd.DataFrame([{"today": today_iso, "label": f"Today ({today_iso})"}])
+    today_df = pd.DataFrame([{"today": today_iso, "label": f"Today ({_pretty(view['today'])})"}])
 
     x_scale = alt.Scale(domain=[start_iso, end_iso])
     color_scale = alt.Scale(
@@ -194,63 +222,142 @@ def _render_timeline(jobs: list[dict], today: date) -> None:
         height=max(180, 42 * df["item"].nunique() + 60)
     )
     st.altair_chart(chart, width="stretch")
-    legend_rows = "".join(
-        (
-            f'<div style="margin:0.15rem 0;">'
-            f'<span style="color:{colour};font-weight:700;">●</span> '
-            f"<b>{name}</b> — {meaning}</div>"
-        )
-        for colour, name, meaning in _LEGEND
-    )
-    st.markdown(legend_rows, unsafe_allow_html=True)
 
 
-def _render_move_in_checklist(today: date) -> None:
+def _move_in_fields(today: date) -> None:
     checklist_nonce = st.session_state.setdefault("checklist_nonce", 0)
-    with st.expander("Just moved in?"):
-        st.write("Tick only what yours needs. Nothing is booked.")
-        move_in_date = st.date_input(
-            "Move-in date",
-            value=today,
-            max_value=today,
-            key=f"move_in_date_{checklist_nonce}",
+    st.write("Tick only what yours needs. Nothing is booked.")
+    move_in_date = st.date_input(
+        "Move-in date",
+        value=today,
+        max_value=today,
+        key=f"move_in_date_{checklist_nonce}",
+    )
+
+    selected: list[str] = []
+    for entry in MOVE_IN_ITEMS:
+        due = suggested_due(move_in_date, entry["weeks"])
+        weeks = entry["weeks"]
+        when = "on the day you move in" if weeks == 0 else (
+            "1 week after you move in" if weeks == 1 else f"{weeks} weeks after you move in"
         )
+        checked = st.checkbox(
+            f"{entry['item']} — {_pretty(due)} ({when})",
+            value=False,
+            key=f"move_in_chk_{checklist_nonce}_{entry['key']}",
+        )
+        st.caption(entry["reason"])
+        if checked:
+            selected.append(entry["key"])
 
-        selected: list[str] = []
-        for entry in MOVE_IN_ITEMS:
-            due = suggested_due(move_in_date, entry["weeks"])
-            weeks = entry["weeks"]
-            offset_label = "move-in day" if weeks == 0 else (f"+{weeks} week" if weeks == 1 else f"+{weeks} weeks")
-            checked = st.checkbox(
-                f"**{entry['item']}** ({CATEGORY_LABELS[entry['category']]}) — suggested {due.isoformat()} ({offset_label})",
-                value=False,
-                key=f"move_in_chk_{checklist_nonce}_{entry['key']}",
-            )
-            st.caption(entry["reason"])
-            if checked:
-                selected.append(entry["key"])
-
-        if st.button("Add ticked items to diary", key=f"move_in_save_{checklist_nonce}"):
-            if not selected:
-                st.warning("Tick at least one item to add it to your diary.")
-            else:
-                try:
-                    added = apply_checklist(st.session_state, selected, move_in_date, today)
-                    st.session_state["checklist_nonce"] = checklist_nonce + 1
-                    st.session_state["checklist_saved_msg"] = (
-                        f"Added {len(added)} move-in {'item' if len(added) == 1 else 'items'} to your diary."
-                    )
-                    st.rerun()
-                except JobValidationError as exc:
-                    st.error(str(exc))
-
-    saved_msg = st.session_state.pop("checklist_saved_msg", None)
-    if saved_msg:
-        st.success(saved_msg)
+    if st.button("Add ticked items to diary", key=f"move_in_save_{checklist_nonce}"):
+        if not selected:
+            st.warning("Tick at least one item to add it to your diary.")
+        else:
+            try:
+                added = apply_checklist(st.session_state, selected, move_in_date, today)
+                st.session_state["checklist_nonce"] = checklist_nonce + 1
+                st.session_state["checklist_saved_msg"] = (
+                    f"Added {len(added)} move-in {'item' if len(added) == 1 else 'items'} to your diary."
+                )
+                st.rerun()
+            except JobValidationError as exc:
+                st.error(str(exc))
 
 
 def _esc(value) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def _pretty(day: date) -> str:
+    """12 Oct 2026. Storage stays YYYY-MM-DD."""
+    return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
+
+
+def _pretty_stored(value, today: date) -> str:
+    parsed = parse_date(str(value or ""), today) if str(value or "").strip() else None
+    return _pretty(parsed) if parsed else ""
+
+
+def _reminder_label(key: str) -> str:
+    if key == "auto":
+        return "Usual timing for this service"
+    return REMINDER_LABELS.get(key, "Usual timing for this service")
+
+
+def _ago_phrase(done: date, today: date) -> str:
+    days = (today - done).days
+    if days <= 0:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    if days < 14:
+        return f"{days} days ago"
+    if days < 56:
+        weeks = days // 7
+        return f"{weeks} weeks ago"
+    months = (today.year - done.year) * 12 + (today.month - done.month)
+    if today.day < done.day:
+        months -= 1
+    if months <= 1:
+        return "1 month ago"
+    if months < 24:
+        return f"{months} months ago"
+    years = months // 12
+    return "1 year ago" if years == 1 else f"{years} years ago"
+
+
+def _job_sentence(job: dict, today: date) -> str:
+    """One plain sentence from when it was done, the usual interval, and who did it."""
+    cycle = _PLAIN_CYCLE.get(str(job.get("category") or ""), "This has no usual repeat")
+    done_raw = str(job.get("date_done") or "").strip()
+    done = parse_date(done_raw, today) if done_raw else None
+    if done is not None:
+        lead = f"Serviced {_ago_phrase(done, today)}"
+    else:
+        due = _pretty_stored(job.get("due"), today)
+        lead = f"Not done yet, suggested for {due}" if due else "Not done yet"
+    sentence = f"{lead}; {cycle}."
+    name = str(job.get("professional_name") or "").strip()
+    if name:
+        sentence += f" {name} did it last time."
+    return sentence
+
+
+def _go_to(page: str) -> None:
+    st.session_state["nav"] = page
+
+
+def _load_example(day_iso: str) -> None:
+    replace_with_example(st.session_state, date.fromisoformat(day_iso))
+    st.session_state["from_example"] = True
+    st.session_state["editing_index"] = None
+    st.session_state["nav"] = "My home"
+
+
+def _clear_diary() -> None:
+    st.session_state[JOBS_KEY] = []
+    st.session_state["from_example"] = False
+    st.session_state["editing_index"] = None
+    st.session_state["nav"] = "My home"
+
+
+def _open_move_in() -> None:
+    st.session_state["open_move_in"] = True
+    st.session_state["nav"] = "My home"
+
+
+def _edit_at(index: int) -> None:
+    st.session_state["editing_index"] = index
+    st.session_state["nav"] = "Add a job"
+
+
+def _fill_paste() -> None:
+    st.session_state["paste_note"] = _PASTE_EXAMPLE
+
+
+def _fill_problem(text: str) -> None:
+    st.session_state["helper_problem"] = text
 
 
 def _checked(value) -> bool:
@@ -286,6 +393,7 @@ def _render_job_form(
     preset: dict | None = None,
     preset_source: str | None = None,
     preset_nonce: int = 0,
+    show_heading: bool = True,
 ) -> None:
     paste_mode = preset is not None
     if paste_mode:
@@ -310,13 +418,15 @@ def _render_job_form(
         )
         st.markdown(f"**{_esc(source_label)}**")
         try:
-            preview_due = prepare_job(preset, today).get("due") or "no reminder"
+            preview_due = prepare_job(preset, today).get("due") or ""
+            shown_due = _pretty_stored(preview_due, today) or "no reminder"
         except JobValidationError:
-            preview_due = "not calculated until date done is valid"
+            shown_due = "not calculated until the date done is valid"
         st.caption(
-            f"Due date stored on save: {preview_due}. Nothing is saved until you press Save."
+            f"Next due date if you save: {shown_due}. Nothing is saved until you press Save."
         )
-    st.subheader(heading)
+    if show_heading or paste_mode:
+        st.subheader("Check this job before saving" if paste_mode else heading)
 
     default_item = editing_job["item"] if editing_job else ""
     default_cat = editing_job["category"] if editing_job else CATEGORIES[0]
@@ -343,41 +453,41 @@ def _render_job_form(
     with st.form(f"job_form_{key_prefix}"):
         col1, col2 = st.columns(2)
         with col1:
-            item = st.text_input("Item *", value=default_item, placeholder="e.g. Living room AC")
+            item = st.text_input("What was serviced", value=default_item, placeholder="e.g. Living room AC")
             category = st.selectbox(
-                "Category *",
+                "What kind of service",
                 options=list(CATEGORIES),
                 index=CATEGORIES.index(default_cat),
-                format_func=lambda key: f"{CATEGORY_LABELS[key]} ({key})",
+                format_func=lambda key: CATEGORY_LABELS[key],
             )
             date_done = st.date_input(
-                "Date done *",
+                "Date it was done",
                 value=default_done,
                 max_value=today,
             )
             reminder = st.selectbox(
-                "Reminder",
+                "Remind me",
                 options=list(REMINDERS),
                 index=REMINDERS.index(default_reminder),
-                format_func=lambda key: REMINDER_LABELS[key],
+                format_func=_reminder_label,
             )
         with col2:
             done_by = st.text_input(
-                "Done by (optional)",
+                "Company or service",
                 value=default_done_by,
-                placeholder="e.g. Urban Company or local pro",
+                placeholder="e.g. Urban Company",
             )
             professional_name = st.text_input(
-                "Professional's name (optional)",
+                "Person's name",
                 value=default_pro,
                 placeholder="e.g. Ravi",
             )
             warranty_end = st.date_input(
-                "Warranty end (optional)",
+                "Warranty ends",
                 value=default_warranty,
             )
             happily_again = st.checkbox(
-                "I'd happily have this pro back",
+                "I'd happily have them back",
                 value=default_happy,
             )
 
@@ -389,12 +499,10 @@ def _render_job_form(
 
         btn_col1, btn_col2 = st.columns([1, 3])
         with btn_col1:
-            if paste_mode:
-                save_label = "Save"
-            elif editing_job:
+            if editing_job and not paste_mode:
                 save_label = "Save changes"
             else:
-                save_label = "Add job"
+                save_label = "Save to my diary"
             submitted = st.form_submit_button(save_label)
         with btn_col2:
             if paste_mode:
@@ -430,148 +538,92 @@ def _render_job_form(
                 add_job(st.session_state, raw, today)
                 st.session_state["paste_draft"] = None
                 st.session_state["paste_source"] = None
-                st.session_state["paste_saved_msg"] = item.strip() or "Job"
+                saved_name = item.strip() or "Job"
             elif editing_index is not None:
                 edit_job(st.session_state, editing_index, raw, today)
                 st.session_state["editing_index"] = None
+                saved_name = item.strip() or "Job"
             else:
                 add_job(st.session_state, raw, today)
                 st.session_state["form_nonce"] = form_nonce + 1
+                saved_name = item.strip() or "Job"
+            st.session_state["saved_banner"] = saved_name
+            st.session_state["go_home"] = True
             st.rerun()
         except JobValidationError as exc:
             st.error(str(exc))
 
-    with st.expander("Typical intervals and why"):
-        for key in CATEGORIES:
-            st.markdown(f"- **{CATEGORY_LABELS[key]}** (`{key}`): {CATEGORY_WHY[key]}")
+    if not paste_mode:
+        with st.expander("How often these usually repeat"):
+            for key in CATEGORIES:
+                st.markdown(f"- **{CATEGORY_LABELS[key]}**: {CATEGORY_WHY[key]}")
 
 
-def _render_job_list(jobs: list[dict], today: date) -> None:
-    st.subheader(f"Home record ({len(jobs)})")
-    if not jobs:
-        st.info("No jobs yet. Add one below or click **Load an example home** above.")
-        return
-
-    for idx, job in enumerate(jobs):
-        job_status = status(job, today)
-        cat_key = job["category"]
-        cat_label = CATEGORY_LABELS.get(cat_key, cat_key)
-
-        with st.container(border=True):
-            top_left, top_right = st.columns([3, 1])
-            with top_left:
-                title = f"**{job['item']}** · {cat_label} (`{cat_key}`)"
-                if job.get("happily_again"):
-                    title += " · Trusted pro"
-                st.markdown(title)
-            with top_right:
-                st.markdown(_status_badge_html(job_status), unsafe_allow_html=True)
-
-            details = [
-                f"Done: {job['date_done'] or '—'}",
-                f"Due: {job['due'] or '—'}",
-                f"Reminder: {REMINDER_LABELS.get(job['reminder'], job['reminder'])}",
-            ]
-            if job.get("done_by"):
-                details.append(f"By: {job['done_by']}")
-            if job.get("professional_name"):
-                details.append(f"Pro: {job['professional_name']}")
-            if job.get("warranty_end"):
-                details.append(f"Warranty until: {job['warranty_end']}")
-            st.caption(" | ".join(details))
-
-            if job.get("notes"):
-                st.write(job["notes"])
-
-            action_edit, action_delete, _ = st.columns([1, 1, 6])
-            with action_edit:
-                if st.button("Edit", key=f"edit_btn_{idx}"):
-                    st.session_state["editing_index"] = idx
-                    st.rerun()
-            with action_delete:
-                if st.button("Delete", key=f"delete_btn_{idx}"):
-                    delete_job(st.session_state, idx)
-                    if st.session_state.get("editing_index") == idx:
-                        st.session_state["editing_index"] = None
-                    elif (
-                        st.session_state.get("editing_index") is not None
-                        and st.session_state["editing_index"] > idx
-                    ):
-                        st.session_state["editing_index"] -= 1
-                    st.rerun()
+def _delete_at(index: int) -> None:
+    delete_job(st.session_state, index)
+    editing = st.session_state.get("editing_index")
+    if editing == index:
+        st.session_state["editing_index"] = None
+    elif editing is not None and editing > index:
+        st.session_state["editing_index"] = editing - 1
 
 
-def _render_due_card(job: dict, today: date) -> None:
+def _render_due_card(job: dict, today: date, index: int) -> None:
     job_status = status(job, today)
-    cat_key = job["category"]
-    cat_label = CATEGORY_LABELS.get(cat_key, cat_key)
-    why = CATEGORY_WHY.get(cat_key, "")
-
     with st.container(border=True):
-        top_left, top_right = st.columns([3, 1])
-        with top_left:
-            title = f"**{job['item']}** · {cat_label} (`{cat_key}`)"
-            if job.get("happily_again") and job.get("professional_name"):
-                title += f" · Trusted pro: {job['professional_name']}"
-            elif job.get("happily_again"):
-                title += " · Trusted pro"
-            st.markdown(title)
-        with top_right:
-            st.markdown(_status_badge_html(job_status), unsafe_allow_html=True)
-
-        details = [
-            f"Last done: {job['date_done'] or '—'}",
-            f"Due: {job['due'] or '—'}",
-            f"Reminder: {REMINDER_LABELS.get(job['reminder'], job['reminder'])}",
-        ]
-        if job.get("warranty_end"):
-            details.append(f"Warranty until: {job['warranty_end']}")
-        st.caption(" | ".join(details))
-        if why:
-            st.write(why)
+        st.markdown(_status_badge_html(job_status), unsafe_allow_html=True)
+        st.markdown(f"**{_esc(job['item'])}**")
+        st.write(_job_sentence(job, today))
+        edit_col, delete_col, _spacer = st.columns([1, 1, 4])
+        with edit_col:
+            st.button("Edit", key=f"edit_btn_{index}", on_click=_edit_at, args=(index,))
+        with delete_col:
+            st.button("Delete", key=f"delete_btn_{index}", on_click=_delete_at, args=(index,))
 
 
-def _render_whats_due_tab(jobs: list[dict], today: date) -> None:
-    st.subheader("What's due next")
-    st.caption("Intervals are typical guidance, not manufacturer instructions.")
+def _render_compact_row(job: dict, today: date, index: int) -> None:
+    job_status = status(job, today)
+    due = _pretty_stored(job.get("due"), today)
+    due_text = due if due else "No next date"
+    name_col, status_col, edit_col, delete_col = st.columns([3, 2, 1, 1])
+    with name_col:
+        st.markdown(f"**{_esc(job['item'])}**")
+        st.caption(due_text)
+    with status_col:
+        st.markdown(_status_badge_html(job_status), unsafe_allow_html=True)
+    with edit_col:
+        st.button("Edit", key=f"edit_btn_{index}", on_click=_edit_at, args=(index,))
+    with delete_col:
+        st.button("Delete", key=f"delete_btn_{index}", on_click=_delete_at, args=(index,))
 
-    if not jobs:
-        st.info("No jobs yet. Add one on the **Home** tab or click **Load an example home** above.")
-        return
 
+def _render_filled_home(jobs: list[dict], today: date) -> None:
     upcoming = coming_up(jobs, today)
-    n_services = len(upcoming)
-    n_types = len({job["category"] for job in upcoming})
-    svc_word = "service" if n_services == 1 else "services"
-    type_word = "type" if n_types == 1 else "types"
-
-    if upcoming:
-        summary_items = ", ".join(
-            f"{job['item']} ({status(job, today)})" for job in upcoming
-        )
-        box_text = (
-            f"**Coming up in the next 90 days:** {n_services} {svc_word} "
-            f"across {n_types} {type_word}: {summary_items}"
-        )
-        st.info(box_text)
-    else:
-        st.info("Coming up in the next 90 days: 0 services across 0 types.")
-
-    st.markdown("#### Coming up in the next 90 days")
-    if upcoming:
-        for job in upcoming:
-            _render_due_card(job, today)
-    else:
-        st.write("Nothing is overdue or due in the next 90 days.")
-
     upcoming_ids = {id(job) for job in upcoming}
-    rest = [job for job in jobs if id(job) not in upcoming_ids]
-    rest.sort(key=lambda j: (j.get("due") == "", j.get("due") or "9999-99-99", j["item"].lower()))
+    indexed = list(enumerate(jobs))
+    rest = [(index, job) for index, job in indexed if id(job) not in upcoming_ids]
+    rest.sort(key=lambda pair: (pair[1].get("due") == "", pair[1].get("due") or "9999-99-99", pair[1]["item"].lower()))
+
+    st.subheader("Coming up in the next 90 days")
+    st.caption("Intervals are typical guidance, not manufacturer instructions.")
+    if upcoming:
+        by_id = {id(job): index for index, job in indexed}
+        for job in upcoming:
+            _render_due_card(job, today, by_id[id(job)])
+    else:
+        st.write("Nothing is due in the next 90 days.")
 
     if rest:
-        st.markdown("#### Later or no reminder")
-        for job in rest:
-            _render_due_card(job, today)
+        st.subheader("Everything else")
+        st.caption("Later, or with no reminder.")
+        for index, job in rest:
+            _render_compact_row(job, today, index)
+
+    with st.expander("Your year at a glance"):
+        _render_timeline(jobs, today)
+
+    with st.expander("Just moved in?", expanded=bool(st.session_state.get("open_move_in"))):
+        _move_in_fields(today)
 
 
 def _service_to_look_for(route: str, text: str, job: dict | None) -> str:
@@ -652,20 +704,16 @@ def _render_advice_card(card: dict) -> None:
 
 
 def _render_paste_tab(today: date, llm: dict) -> None:
-    st.subheader("Paste a job")
+    st.subheader("Paste a booking message")
     st.caption(_PASTE_HINT)
-    saved_name = st.session_state.pop("paste_saved_msg", None)
-    if saved_name:
-        st.markdown(
-            f"<p>Saved <strong>{_esc(saved_name)}</strong> to your diary.</p>",
-            unsafe_allow_html=True,
-        )
+    st.button("Try an example", on_click=_fill_paste, key="paste_example")
 
     with st.form("paste_read_form"):
         note = st.text_area(
             "Your note",
             placeholder=_PASTE_HINT,
             height=140,
+            key="paste_note",
         )
         read = st.form_submit_button("Read it")
 
@@ -718,7 +766,7 @@ def _selected_helper_job(choice: str | None, jobs: list[dict]) -> tuple[list[dic
 
 
 def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
-    st.subheader("Something's wrong?")
+    st.subheader("Ask for help")
     st.caption("One honest answer. Nothing is booked, and the diary is not changed.")
 
     labels = {"none": "Not in my diary"}
@@ -726,7 +774,19 @@ def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
     for index, job in enumerate(jobs):
         key = str(index)
         options.append(key)
-        labels[key] = f"{job['item']} ({CATEGORY_LABELS.get(job['category'], job['category'])})"
+        labels[key] = job["item"]
+
+    st.caption("Or start from one of these.")
+    chip_cols = st.columns(3)
+    for index, sample in enumerate(_HELP_EXAMPLES):
+        with chip_cols[index]:
+            st.button(
+                sample,
+                key=f"help_example_{index}",
+                on_click=_fill_problem,
+                args=(sample,),
+                wrap=True,
+            )
 
     with st.form("helper_form"):
         choice = st.selectbox(
@@ -740,6 +800,7 @@ def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
             "What's happening?",
             placeholder="For example: Bathroom tap drips slightly at night",
             height=120,
+            key="helper_problem",
         )
         asked = st.form_submit_button("Ask the helper")
 
@@ -791,10 +852,26 @@ def _inject_layout() -> None:
           margin-bottom: 0;
           color: #FFFFFF;
         }
+        .uc-steps {
+          background: #F3F7F7;
+          color: #13233A;
+          border-radius: 10px;
+          padding: 0.8rem 1rem;
+          margin: 0.4rem 0 1rem;
+          line-height: 1.45;
+          font-weight: 600;
+        }
+        .st-key-try_example button,
+        .st-key-add_first button,
+        .st-key-moved_in button {
+          min-height: 3.25rem;
+          font-weight: 700;
+        }
         @media (max-width: 700px) {
           .block-container { padding-left: 0.75rem; padding-right: 0.75rem; }
           .uc-header { padding: 28px 18px 22px; }
           .uc-header h1 { font-size: 1.45rem; }
+          .uc-steps { font-size: 1rem; }
           [data-testid="stHorizontalBlock"] { flex-direction: column; }
           [data-testid="stHorizontalBlock"] > div {
             width: 100% !important;
@@ -808,26 +885,19 @@ def _inject_layout() -> None:
     )
 
 
-def _render_sidebar(jobs: list[dict], today: date, llm: dict) -> None:
-    with st.sidebar:
+def _render_diary_file(jobs: list[dict], today: date, llm: dict) -> None:
+    with st.expander("Keep a copy of this diary"):
         if llm["enabled"]:
             st.markdown("**AI: on**")
         else:
             st.markdown("**AI: off (using built-in rules)**")
-        st.markdown("**How it works**")
-        st.markdown(
-            "Record jobs or paste a booking summary.\n\n"
-            "See what's due in the next 90 days.\n\n"
-            "Get honest advice when something breaks.\n\n"
-            "Nothing is booked or sent anywhere."
-        )
         st.download_button(
-            "Download my diary",
+            "Save my diary",
             data=export_diary(jobs),
             file_name="home-diary.json",
             mime="application/json",
         )
-        uploaded = st.file_uploader("Upload a diary", type=["json"])
+        uploaded = st.file_uploader("Load a saved diary", type=["json"])
         if uploaded is not None:
             token = getattr(uploaded, "file_id", None) or f"{uploaded.name}:{uploaded.size}"
             if st.session_state.get("upload_token") != token:
@@ -841,6 +911,7 @@ def _render_sidebar(jobs: list[dict], today: date, llm: dict) -> None:
                     st.session_state["upload_ok"] = None
                 else:
                     st.session_state[JOBS_KEY] = restored
+                    st.session_state["from_example"] = False
                     st.session_state["editing_index"] = None
                     st.session_state["upload_error"] = None
                     st.session_state["upload_ok"] = (
@@ -852,13 +923,70 @@ def _render_sidebar(jobs: list[dict], today: date, llm: dict) -> None:
             st.error(upload_error)
         elif st.session_state.get("upload_ok"):
             st.success(st.session_state["upload_ok"])
-        st.caption("Your diary lives only in this browser session. Download it to keep it.")
+        st.caption("Your diary lives only in this browser session. Save it to keep it.")
+
+
+def _render_empty_home(today: date) -> None:
+    left, middle, right = st.columns(3)
+    with left:
+        st.button(
+            "Try an example home",
+            key="try_example",
+            type="primary",
+            width="stretch",
+            on_click=_load_example,
+            args=(today.isoformat(),),
+        )
+        st.caption("A finished home, so you can see what due dates look like.")
+    with middle:
+        st.button(
+            "Add my first job",
+            key="add_first",
+            width="stretch",
+            on_click=_go_to,
+            args=("Add a job",),
+        )
+        st.caption("Type a service you already had, or paste a booking message.")
+    with right:
+        st.button(
+            "Just moved in?",
+            key="moved_in",
+            width="stretch",
+            on_click=_open_move_in,
+        )
+        st.caption("Tick what a new home needs. Nothing is booked.")
+    if st.session_state.get("open_move_in"):
+        _move_in_fields(today)
+
+
+def _render_example_banner() -> None:
+    if not st.session_state.get("from_example"):
+        return
+    st.info("You're looking at an example home.")
+    st.button("Clear it and start my own", on_click=_clear_diary, key="clear_example")
+
+
+def _render_add_tab(jobs: list[dict], today: date, llm: dict) -> None:
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Type it in")
+        st.caption("Name the service, the day it was done, and who did it.")
+        editing = st.session_state.get("editing_index") is not None
+        _render_job_form(jobs, today, show_heading=editing)
+    with right:
+        _render_paste_tab(today, llm)
 
 
 def main() -> None:
-    st.set_page_config(page_title="UC Home Diary", layout="wide")
+    st.set_page_config(
+        page_title="UC Home Diary",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     llm = _llm_settings()
+    if st.session_state.pop("go_home", False):
+        st.session_state["nav"] = "My home"
     _inject_layout()
 
     st.markdown(
@@ -870,34 +998,41 @@ def main() -> None:
         unsafe_allow_html=True,
     )
     st.caption("A simple memory for what was done in your home and when it's next due.")
-    if st.button("Load an example home", type="primary"):
-        replace_with_example(st.session_state, today)
-        st.session_state["editing_index"] = None
-        st.rerun()
+    st.markdown(
+        '<div class="uc-steps">1. Add what was serviced → 2. See what\'s due next → 3. Ask when something breaks</div>',
+        unsafe_allow_html=True,
+    )
+    _render_example_banner()
 
-    jobs = get_jobs(st.session_state)
-    _render_sidebar(jobs, today, llm)
-
-    home_tab, due_tab, paste_tab, helper_tab = st.tabs(
-        ["Home", "What's due next", "Paste a job", "Something's wrong?"]
+    if "nav" not in st.session_state:
+        st.session_state["nav"] = "My home"
+    page = st.radio(
+        "Section",
+        ["My home", "Add a job", "Ask for help"],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="nav",
     )
 
-    with home_tab:
-        _render_timeline(jobs, today)
-        st.divider()
-        _render_move_in_checklist(today)
-        st.divider()
-        _render_job_list(jobs, today)
-        st.divider()
-        _render_job_form(jobs, today)
-
-    with due_tab:
-        _render_whats_due_tab(jobs, today)
-
-    with paste_tab:
-        _render_paste_tab(today, llm)
-
-    with helper_tab:
+    jobs = get_jobs(st.session_state)
+    if page == "My home":
+        saved_name = st.session_state.pop("saved_banner", None)
+        if saved_name:
+            st.markdown(
+                f"<p>Saved <strong>{_esc(saved_name)}</strong> to your diary.</p>",
+                unsafe_allow_html=True,
+            )
+        checklist_msg = st.session_state.pop("checklist_saved_msg", None)
+        if checklist_msg:
+            st.success(checklist_msg)
+        if jobs:
+            _render_filled_home(jobs, today)
+        else:
+            _render_empty_home(today)
+        _render_diary_file(jobs, today, llm)
+    elif page == "Add a job":
+        _render_add_tab(jobs, today, llm)
+    else:
         _render_helper_tab(jobs, today, llm)
 
 
