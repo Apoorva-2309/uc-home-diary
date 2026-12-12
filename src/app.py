@@ -788,10 +788,9 @@ def _inject_layout() -> None:
           font-weight: 700;
           line-height: 1.2;
           margin-top: 0;
-          margin-bottom: 0.35rem;
+          margin-bottom: 0;
           color: #FFFFFF;
         }
-        .uc-header .uc-line { margin: 0; line-height: 1.4; }
         @media (max-width: 700px) {
           .block-container { padding-left: 0.75rem; padding-right: 0.75rem; }
           .uc-header { padding: 28px 18px 22px; }
@@ -866,7 +865,6 @@ def main() -> None:
         """
         <div class="uc-header">
           <h1>UC Home Diary</h1>
-          <p class="uc-line">Free. No offers, discounts or memberships. It never books or messages anyone.</p>
         </div>
         """,
         unsafe_allow_html=True,
