@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 import html
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import altair as alt
 from dotenv import load_dotenv
@@ -778,20 +779,23 @@ def _inject_layout() -> None:
           background: #0E5E63;
           color: #FFFFFF;
           border-radius: 12px;
-          padding: 1rem 1.15rem;
+          padding: 28px 26px 22px;
           margin-bottom: 0.85rem;
+          overflow: visible;
         }
-        .uc-header .uc-title {
+        .uc-header h1 {
           font-size: 1.8rem;
           font-weight: 700;
           line-height: 1.2;
-          margin: 0 0 0.35rem 0;
+          margin-top: 0;
+          margin-bottom: 0.35rem;
+          color: #FFFFFF;
         }
         .uc-header .uc-line { margin: 0; line-height: 1.4; }
         @media (max-width: 700px) {
           .block-container { padding-left: 0.75rem; padding-right: 0.75rem; }
-          .uc-header { padding: 0.85rem 0.9rem; }
-          .uc-header .uc-title { font-size: 1.45rem; }
+          .uc-header { padding: 28px 18px 22px; }
+          .uc-header h1 { font-size: 1.45rem; }
           [data-testid="stHorizontalBlock"] { flex-direction: column; }
           [data-testid="stHorizontalBlock"] > div {
             width: 100% !important;
@@ -854,14 +858,14 @@ def _render_sidebar(jobs: list[dict], today: date, llm: dict) -> None:
 
 def main() -> None:
     st.set_page_config(page_title="UC Home Diary", layout="wide")
-    today = date.today()
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     llm = _llm_settings()
     _inject_layout()
 
     st.markdown(
         """
         <div class="uc-header">
-          <div class="uc-title">UC Home Diary</div>
+          <h1>UC Home Diary</h1>
           <p class="uc-line">Free. No offers, discounts or memberships. It never books or messages anyone.</p>
         </div>
         """,
