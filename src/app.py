@@ -873,16 +873,30 @@ def _inject_layout() -> None:
           border-radius: 12px !important;
           padding: 16px !important;
         }
-        button[data-testid="stBaseButton-primary"] {
+        button[data-testid="stBaseButton-primary"],
+        [data-testid="stFormSubmitButton"] button {
           background-color: #111111 !important;
-          color: #FFFFFF !important;
           border: 1px solid #111111 !important;
           border-radius: 10px !important;
         }
-        button[data-testid="stBaseButton-primary"]:hover {
-          background-color: #333333 !important;
+        button[data-testid="stBaseButton-primary"],
+        button[data-testid="stBaseButton-primary"] p,
+        button[data-testid="stBaseButton-primary"] span,
+        [data-testid="stFormSubmitButton"] button,
+        [data-testid="stFormSubmitButton"] button p,
+        [data-testid="stFormSubmitButton"] button span {
           color: #FFFFFF !important;
+        }
+        button[data-testid="stBaseButton-primary"]:hover,
+        [data-testid="stFormSubmitButton"] button:hover {
+          background-color: #333333 !important;
           border-color: #333333 !important;
+        }
+        button[data-testid="stBaseButton-primary"]:hover p,
+        button[data-testid="stBaseButton-primary"]:hover span,
+        [data-testid="stFormSubmitButton"] button:hover p,
+        [data-testid="stFormSubmitButton"] button:hover span {
+          color: #FFFFFF !important;
         }
         button[data-testid="stBaseButton-secondary"] {
           border-radius: 10px !important;
@@ -1034,14 +1048,17 @@ def main() -> None:
     )
     _render_example_banner()
 
-    if "nav" not in st.session_state:
+    if not st.session_state.get("nav"):
         st.session_state["nav"] = "My home"
-    page = st.radio(
-        "Section",
-        ["My home", "Add a job", "Ask for help"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="nav",
+    page = (
+        st.segmented_control(
+            "Section",
+            ["My home", "Add a job", "Ask for help"],
+            selection_mode="single",
+            label_visibility="collapsed",
+            key="nav",
+        )
+        or "My home"
     )
 
     jobs = get_jobs(st.session_state)
