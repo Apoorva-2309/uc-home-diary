@@ -19,7 +19,6 @@ from diary.io import DiaryImportError, export_diary, import_diary
 from diary.due import (
     CATEGORY_LABELS,
     CATEGORY_WHY,
-    REMINDER_LABELS,
     coming_up,
     prepare_job,
     status,
@@ -233,6 +232,7 @@ def _move_in_fields(today: date) -> None:
         "Move-in date",
         value=today,
         max_value=today,
+        format="DD/MM/YYYY",
         key=f"move_in_date_{checklist_nonce}",
     )
 
@@ -282,9 +282,18 @@ def _pretty_stored(value, today: date) -> str:
 
 
 def _reminder_label(key: str) -> str:
-    if key == "auto":
-        return "Usual timing for this service"
-    return REMINDER_LABELS.get(key, "Usual timing for this service")
+    labels = {
+        "auto": "Usual timing",
+        "3w": "Every 3 weeks",
+        "4w": "Every 4 weeks",
+        "6w": "Every 6 weeks",
+        "8w": "Every 8 weeks",
+        "3m": "Every 3 months",
+        "6m": "Every 6 months",
+        "12m": "Every 12 months",
+        "off": "Don't remind me",
+    }
+    return labels.get(key, "Usual timing")
 
 
 def _ago_phrase(done: date, today: date) -> str:
@@ -466,6 +475,7 @@ def _render_job_form(
                 "Date it was done",
                 value=default_done,
                 max_value=today,
+                format="DD/MM/YYYY",
             )
             reminder = st.selectbox(
                 "Remind me",
@@ -487,11 +497,12 @@ def _render_job_form(
             warranty_end = st.date_input(
                 "Warranty ends",
                 value=default_warranty,
+                format="DD/MM/YYYY",
             )
-            happily_again = st.checkbox(
-                "I'd happily have them back",
-                value=default_happy,
-            )
+        happily_again = st.checkbox(
+            "I'd happily have this person back",
+            value=default_happy,
+        )
 
         notes = st.text_area(
             "Notes (optional)",
@@ -499,20 +510,16 @@ def _render_job_form(
             placeholder="What was done, which room, or anything useful to remember.",
         )
 
-        btn_col1, btn_col2 = st.columns([1, 3])
-        with btn_col1:
-            if editing_job and not paste_mode:
-                save_label = "Save changes"
-            else:
-                save_label = "Save to my diary"
-            submitted = st.form_submit_button(save_label)
-        with btn_col2:
-            if paste_mode:
-                cancelled = st.form_submit_button("Cancel")
-            elif editing_job:
-                cancelled = st.form_submit_button("Cancel edit")
-            else:
-                cancelled = False
+        if paste_mode or editing_job:
+            save_col, cancel_col = st.columns(2)
+            with save_col:
+                submitted = st.form_submit_button("Save", width="stretch")
+            with cancel_col:
+                cancel_label = "Cancel" if paste_mode else "Cancel edit"
+                cancelled = st.form_submit_button(cancel_label, width="stretch")
+        else:
+            submitted = st.form_submit_button("Save", width="stretch")
+            cancelled = False
 
     if cancelled:
         if paste_mode:
@@ -556,7 +563,7 @@ def _render_job_form(
             st.error(str(exc))
 
     if not paste_mode:
-        with st.expander("How often these usually repeat"):
+        with st.expander("How often these usually repeat", expanded=False):
             for key in CATEGORIES:
                 st.markdown(f"- **{CATEGORY_LABELS[key]}**: {CATEGORY_WHY[key]}")
 
@@ -714,11 +721,11 @@ def _render_paste_tab(today: date, llm: dict) -> None:
     with st.form("paste_read_form"):
         note = st.text_area(
             "Your note",
-            placeholder=_PASTE_HINT,
+            placeholder="Paste your message here",
             height=140,
             key="paste_note",
         )
-        read = st.form_submit_button("Read it")
+        read = st.form_submit_button("Read it", width="stretch")
 
     if read:
         if not str(note).strip():
@@ -780,7 +787,7 @@ def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
         labels[key] = job["item"]
 
     st.caption("Or start from one of these.")
-    chip_cols = st.columns(3)
+    chip_cols = st.columns(3, gap="small")
     for index, sample in enumerate(_HELP_EXAMPLES):
         with chip_cols[index]:
             st.button(
@@ -789,6 +796,7 @@ def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
                 on_click=_fill_problem,
                 args=(sample,),
                 wrap=True,
+                width="stretch",
             )
 
     with st.form("helper_form"):
@@ -805,7 +813,7 @@ def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
             height=120,
             key="helper_problem",
         )
-        asked = st.form_submit_button("Ask the helper")
+        asked = st.form_submit_button("Ask the helper", width="stretch")
 
     if asked:
         if not str(problem).strip():
@@ -924,6 +932,15 @@ def _inject_layout() -> None:
             flex: 1 1 100% !important;
             min-width: 0 !important;
           }
+          [data-testid="stHorizontalBlock"]:has(.st-key-help_example_0) {
+            flex-direction: row !important;
+            gap: 8px;
+          }
+          [data-testid="stHorizontalBlock"]:has(.st-key-help_example_0) > div {
+            width: auto !important;
+            flex: 1 1 0 !important;
+            min-width: 0 !important;
+          }
         }
         </style>
         """,
@@ -932,7 +949,7 @@ def _inject_layout() -> None:
 
 
 def _render_save_popover(jobs: list[dict], today: date) -> None:
-    with st.popover("⬇ Save / load"):
+    with st.popover("Save / load", icon=":material/download:"):
         st.download_button(
             "Save my diary",
             data=export_diary(jobs),
@@ -969,7 +986,7 @@ def _render_save_popover(jobs: list[dict], today: date) -> None:
 
 
 def _render_info_popover(llm: dict) -> None:
-    with st.popover("ⓘ"):
+    with st.popover("About", icon=":material/info:"):
         st.markdown("**How it works**")
         st.markdown(
             "1. Add what was serviced\n\n"
