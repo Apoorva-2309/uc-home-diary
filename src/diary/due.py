@@ -36,6 +36,68 @@ REMINDER_INTERVALS: dict[str, tuple[int, str]] = {
     "12m": (12, "m"),
 }
 
+CATEGORY_LABELS: dict[str, str] = {
+    "ac": "AC service",
+    "ro": "RO purifier",
+    "wm": "Washing machine",
+    "fridge": "Fridge",
+    "geyser": "Geyser",
+    "chimney": "Kitchen chimney",
+    "tank": "Water tank",
+    "pest": "Pest control",
+    "deep": "Home deep clean",
+    "sofa": "Sofa cleaning",
+    "bath": "Bathroom job",
+    "salon": "Salon (general)",
+    "thread": "Threading",
+    "wax": "Waxing",
+    "facial": "Facial",
+    "hairspa": "Hair spa",
+    "haircut": "Haircut",
+    "manipedi": "Manicure / pedicure",
+    "plumb": "Plumbing",
+    "elec": "Electrical",
+    "carp": "Carpentry",
+    "other": "Other",
+}
+
+CATEGORY_WHY: dict[str, str] = {
+    "ac": "AC servicing is typically twice a year so cooling holds through the hot months.",
+    "ro": "RO filters are typically changed about every six months.",
+    "wm": "A washing-machine service twice a year clears lint and checks the drum.",
+    "fridge": "A fridge is usually serviced about once a year unless it is failing.",
+    "geyser": "Geyser descaling is typically yearly so heating stays safe.",
+    "chimney": "A kitchen chimney collects grease and is typically cleaned about twice a year.",
+    "tank": "Overhead and underground water tanks are typically cleaned about twice a year.",
+    "pest": "Pest treatment usually wears off in about three months, inside the 90-day window.",
+    "deep": "A full home deep clean is typically yearly.",
+    "sofa": "Sofa shampooing is typically yearly unless there is a stain or a move.",
+    "bath": "A bathroom job is as-needed, so the diary does not invent a next date.",
+    "salon": "A general salon visit has no single cycle. Threading, waxing, facial, hair spa, haircut, and manicure do.",
+    "thread": "Threading is usually repeated about every three weeks.",
+    "wax": "Waxing is usually repeated about every four weeks.",
+    "facial": "A facial is usually repeated about every five weeks.",
+    "hairspa": "A hair spa is usually repeated about every six weeks.",
+    "haircut": "A haircut is usually repeated about every seven weeks.",
+    "manipedi": "Manicure and pedicure are usually repeated about every four weeks.",
+    "plumb": "A plumbing visit is usually a repair, not a repeating service.",
+    "elec": "An electrical visit is usually a repair, not a repeating service.",
+    "carp": "A carpentry visit is usually a one-off job.",
+    "other": "Anything without a known repeat stays without an automatic due date.",
+}
+
+REMINDER_LABELS: dict[str, str] = {
+    "auto": "Auto (category default)",
+    "3w": "Every 3 weeks",
+    "4w": "Every 4 weeks",
+    "6w": "Every 6 weeks",
+    "8w": "Every 8 weeks",
+    "3m": "Every 3 months",
+    "6m": "Every 6 months",
+    "12m": "Every 12 months",
+    "off": "Off",
+}
+
 _NO_LIST = ("No reminder", "Date unknown")
 
 
@@ -138,22 +200,34 @@ def coming_up(jobs: list[dict], today: date) -> list[dict]:
 
 
 def timeline(jobs: list[dict], today: date) -> dict:
-    """Dates that fall from 6 months back to 6 months ahead, plus today."""
+    """Dates and per-job events from 6 months back to 6 months ahead, plus today."""
     start = add_months(today, -6)
     end = add_months(today, 6)
     markers: list[date] = []
+    events: list[dict] = []
     for job in jobs:
-        for field in ("date_done", "due"):
+        job_status = status(job, today)
+        for field, label in (("date_done", "Last done"), ("due", "Due")):
             parsed = parse_date(_raw(job.get(field)), today)
             if parsed is None or parsed < start or parsed > end:
                 continue
             if parsed not in markers:
                 markers.append(parsed)
+            events.append(
+                {
+                    "item": str(job.get("item", "")),
+                    "category": str(job.get("category", "")),
+                    "event": label,
+                    "date": parsed,
+                    "status": job_status,
+                }
+            )
     return {
         "today": today,
         "window_start": start,
         "window_end": end,
         "markers": markers,
+        "events": events,
     }
 
 
