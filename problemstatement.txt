@@ -1,0 +1,71 @@
+PROBLEM STATEMENT: UC Home Diary
+An AI-native MVP for Urban Company's Consumer Growth team
+
+1. CONTEXT
+Urban Company (UC) is India's largest home-services platform: cleaning, AC and appliance repair, plumbing, electrical, carpentry, pest control, salon and spa at home. Repeat customers already bring about 84% of UC's net transaction value. UC's strategic goal is to increase the share of customers who book another service within 90 days of a completed booking.
+
+How the metric is defined: pick a month. Every customer whose first completed booking that month was in a core category is counted once; that booking is the anchor. The customer "books again" if they complete any later booking, in any category, within 90 days of the anchor. InstaHelp, redos, warranty claims and refunded bookings do not count.
+
+2. THE USER PROBLEM (from research)
+Research: an AI discovery engine labelled 763 public reviews from 11 platforms; a survey of 60 households; 7 interviews; 5 public case studies.
+
+- People don't leave UC after a bad job. They drift away after good ones. All 7 interviewees have used a known local person instead of UC.
+- Where people look first decides who gets the job. Only 15% open a service app first; 42% first call a professional they used before. When UC is opened first, it wins 7 of 9 jobs; otherwise it wins only 6 of 51. UC got 22% of the households' latest jobs.
+- UC wins when people have time to look and loses the emergencies. It got 8 of 15 jobs where a problem crept up slowly, but only 3 of 22 sudden breakdowns.
+- 77% of households act only when something breaks, and 77% keep no record of upkeep. The trusted technician lives in phone contacts, not in the app.
+- Most home services recur every 6–12 months (AC, RO, deep clean), so the next booking within 90 days is usually a different service. Salon care (threading every 3 weeks, hair spa every 6) and pest control (every 3 months) fall inside the window.
+- Moving home is when a household needs the most services at once, yet none of the 5 survey respondents whose last job was triggered by a move chose UC.
+- Notifications and offers don't bring people back: 3 of 7 interviewees say they never booked because of one, and one blocked UC's messages.
+
+Root cause: UC keeps no memory of the customer's home after a job, so when the next need appears (often a breakdown), the nearest known contact wins.
+
+3. TARGET USER
+Settled urban households in India that have completed at least one UC booking but handle upkeep reactively: they act only when something breaks and keep no record of what was done, when, by whom, or until when it is under warranty.
+
+Secondary: households that have just moved into a new home.
+
+4. PROBLEM TO SOLVE
+How might we make UC the first place a past customer turns to when their home next needs something, using only what the customer tells us?
+
+5. PROPOSED SOLUTION: UC Home Diary
+A home record that remembers what was done, shows what is due next across all categories, and gives honest advice when something goes wrong.
+
+Core features:
+a) Home record: add, edit and delete jobs (item, category, date done, done by, professional's name, warranty end, reminder, notes, "I'd happily have this pro back").
+b) What's due next: due dates from typical service intervals, in weeks for salon and in months for appliances, with an honest "Not needed yet" state and a "Coming up in the next 90 days" summary across categories.
+c) Timeline: last done and next due for every item, one year at a glance.
+d) Paste a job (AI): the user pastes a booking confirmation or a note; an LLM extracts the job into a form the user checks before saving.
+e) "Something's wrong?" helper (AI): the user describes a problem; an LLM picks one route (safety now / covered by warranty, go back to the original provider / do it yourself or ask the caretaker / it can wait / needs a professional), gives up to 3 steps, and names the trusted pro if there is one.
+f) "Just moved in?" checklist: a list of what a new home usually needs in its first 90 days. The user ticks only what applies and each item gets a suggested date.
+g) Example home, so a tester can see the app working in one click.
+h) Download and upload the diary as JSON, so data can be kept between sessions.
+
+AI fallback: if the LLM is unavailable, built-in rules handle extraction and triage, so the app never breaks for a tester.
+
+6. HARD CONSTRAINTS (from the project brief: must never be broken)
+- The MVP must NOT book services, message UC or service professionals, or take any action on a customer's account.
+- It must NOT scrape Urban Company or any website.
+- It works only from what the customer provides and from publicly available guidance.
+- No discounts, coupons, memberships, pricing changes or offers anywhere.
+- No changes to what professionals earn or how they are managed.
+- It must not nudge customers towards services they don't need: it says "not needed yet", "wait" and "do it yourself" whenever that's true.
+- Don't ask for or store addresses, phone numbers, invoices or personal documents.
+
+7. TECH CONSTRAINTS
+- Free-tier tools only. Python 3.10+, Streamlit UI.
+- LLM: Groq (free tier), with the key in .env locally and in the host's secrets when deployed; never committed to Git. The model name comes from an environment variable.
+- No database: the diary lives in the session and can be downloaded or uploaded as JSON.
+- Must deploy publicly (Streamlit Community Cloud or Render) so mentors can open it without logging in and attempt a real task.
+
+8. SUCCESS CRITERIA FOR THE MVP
+- A first-time visitor can load the example home and understand what's due in under 1 minute.
+- Pasting "AC service done 12 Oct by Ravi from Urban Company, 30-day warranty" produces a correct record for the user to confirm.
+- The helper routes "I smell gas near the geyser" to safety, "bathroom tap drips slightly at night" to wait, and "AC not cooling at all" to a professional.
+- Every feature works with the LLM switched off.
+- Nothing in the app books, messages, scrapes or mentions prices.
+
+9. PRODUCT METRICS IT IS DESIGNED TO MOVE (for the PRD)
+North star: 90-day repeat rate of diary users against a random holdout (pilot goal +2 points).
+Leading: diary users opening "next 90 days" each month; due cards that lead to a booking within 14 days; repeat bookings in a new category.
+AI quality: helper routes matching a hand-labelled test set; pasted jobs saved without edits.
+Guardrails: "wait" and "do it yourself" answers don't fall; reminder mutes and support contacts no higher than the holdout.
