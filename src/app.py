@@ -14,6 +14,7 @@ import streamlit as st
 
 from ai.guardrails import extract_paste, triage_problem
 from diary.checklist import MOVE_IN_ITEMS, suggested_due
+from diary.io import DiaryImportError, export_diary, import_diary
 from diary.due import (
     CATEGORY_LABELS,
     CATEGORY_WHY,
@@ -25,6 +26,7 @@ from diary.due import (
 )
 from diary.model import CATEGORIES, REMINDERS, JobValidationError, parse_date
 from diary.state import (
+    JOBS_KEY,
     add_job,
     apply_checklist,
     delete_job,
@@ -764,29 +766,115 @@ def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
         _render_advice_card(card)
 
 
-def main() -> None:
-    st.set_page_config(page_title="UC Home Diary", layout="wide")
-    today = date.today()
+def _inject_layout() -> None:
+    st.markdown(
+        """
+        <style>
+        html, body, .stApp, [data-testid="stMarkdownContainer"] {
+          font-size: 16px;
+        }
+        .block-container { padding-top: 1.25rem; }
+        .uc-header {
+          background: #0E5E63;
+          color: #FFFFFF;
+          border-radius: 12px;
+          padding: 1rem 1.15rem;
+          margin-bottom: 0.85rem;
+        }
+        .uc-header .uc-title {
+          font-size: 1.8rem;
+          font-weight: 700;
+          line-height: 1.2;
+          margin: 0 0 0.35rem 0;
+        }
+        .uc-header .uc-line { margin: 0; line-height: 1.4; }
+        @media (max-width: 700px) {
+          .block-container { padding-left: 0.75rem; padding-right: 0.75rem; }
+          .uc-header { padding: 0.85rem 0.9rem; }
+          .uc-header .uc-title { font-size: 1.45rem; }
+          [data-testid="stHorizontalBlock"] { flex-direction: column; }
+          [data-testid="stHorizontalBlock"] > div {
+            width: 100% !important;
+            flex: 1 1 100% !important;
+            min-width: 0 !important;
+          }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
-    llm = _llm_settings()
+
+def _render_sidebar(jobs: list[dict], today: date, llm: dict) -> None:
     with st.sidebar:
         if llm["enabled"]:
             st.markdown("**AI: on**")
         else:
             st.markdown("**AI: off (using built-in rules)**")
+        st.markdown("**How it works**")
+        st.markdown(
+            "Record jobs or paste a booking summary.\n\n"
+            "See what's due in the next 90 days.\n\n"
+            "Get honest advice when something breaks.\n\n"
+            "Nothing is booked or sent anywhere."
+        )
+        st.download_button(
+            "Download my diary",
+            data=export_diary(jobs),
+            file_name="home-diary.json",
+            mime="application/json",
+        )
+        uploaded = st.file_uploader("Upload a diary", type=["json"])
+        if uploaded is not None:
+            token = getattr(uploaded, "file_id", None) or f"{uploaded.name}:{uploaded.size}"
+            if st.session_state.get("upload_token") != token:
+                st.session_state["upload_token"] = token
+                try:
+                    restored = import_diary(uploaded.getvalue().decode("utf-8"), today)
+                except UnicodeDecodeError:
+                    st.session_state["upload_error"] = "This file is not a diary."
+                except DiaryImportError as exc:
+                    st.session_state["upload_error"] = str(exc)
+                    st.session_state["upload_ok"] = None
+                else:
+                    st.session_state[JOBS_KEY] = restored
+                    st.session_state["editing_index"] = None
+                    st.session_state["upload_error"] = None
+                    st.session_state["upload_ok"] = (
+                        f"Loaded {len(restored)} {'job' if len(restored) == 1 else 'jobs'}."
+                    )
+                    st.rerun()
+        upload_error = st.session_state.get("upload_error")
+        if upload_error:
+            st.error(upload_error)
+        elif st.session_state.get("upload_ok"):
+            st.success(st.session_state["upload_ok"])
+        st.caption("Your diary lives only in this browser session. Download it to keep it.")
 
-    header_left, header_right = st.columns([3, 1])
-    with header_left:
-        st.title("UC Home Diary")
-        st.caption("A simple memory for what was done in your home, when it is next due, and who you trusted.")
-    with header_right:
-        st.write("")
-        if st.button("Load an example home", type="primary"):
-            replace_with_example(st.session_state, today)
-            st.session_state["editing_index"] = None
-            st.rerun()
+
+def main() -> None:
+    st.set_page_config(page_title="UC Home Diary", layout="wide")
+    today = date.today()
+    llm = _llm_settings()
+    _inject_layout()
+
+    st.markdown(
+        """
+        <div class="uc-header">
+          <div class="uc-title">UC Home Diary</div>
+          <p class="uc-line">Free. No offers, discounts or memberships. It never books or messages anyone.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.caption("A simple memory for what was done in your home, when it is next due, and who you trusted.")
+    if st.button("Load an example home", type="primary"):
+        replace_with_example(st.session_state, today)
+        st.session_state["editing_index"] = None
+        st.rerun()
 
     jobs = get_jobs(st.session_state)
+    _render_sidebar(jobs, today, llm)
 
     home_tab, due_tab, paste_tab, helper_tab = st.tabs(
         ["Home", "What's due next", "Paste a job", "Something's wrong?"]
