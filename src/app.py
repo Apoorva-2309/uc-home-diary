@@ -907,9 +907,10 @@ def _inject_layout() -> None:
           min-height: 3.25rem;
           font-weight: 700;
         }
-        .uc-footer {
-          color: #9E9E9E;
-          font-size: 0.85rem;
+        [data-testid="stMarkdownContainer"] p.uc-footer {
+          color: #9E9E9E !important;
+          font-size: 12px !important;
+          line-height: 1.4;
           margin-top: 2.75rem;
           padding-top: 1rem;
         }
@@ -930,12 +931,8 @@ def _inject_layout() -> None:
     )
 
 
-def _render_diary_file(jobs: list[dict], today: date, llm: dict) -> None:
-    with st.expander("Keep a copy of this diary"):
-        if llm["enabled"]:
-            st.markdown("**AI: on**")
-        else:
-            st.markdown("**AI: off (using built-in rules)**")
+def _render_save_popover(jobs: list[dict], today: date) -> None:
+    with st.popover("⬇ Save / load"):
         st.download_button(
             "Save my diary",
             data=export_diary(jobs),
@@ -968,7 +965,22 @@ def _render_diary_file(jobs: list[dict], today: date, llm: dict) -> None:
             st.error(upload_error)
         elif st.session_state.get("upload_ok"):
             st.success(st.session_state["upload_ok"])
-        st.caption("Your diary lives only in this browser session. Save it to keep it.")
+        st.caption("Your diary lives only in this browser session.")
+
+
+def _render_info_popover(llm: dict) -> None:
+    with st.popover("ⓘ"):
+        st.markdown("**How it works**")
+        st.markdown(
+            "1. Add what was serviced\n\n"
+            "2. See what's due next\n\n"
+            "3. Ask when something breaks"
+        )
+        if llm["enabled"]:
+            st.markdown("**AI: on**")
+        else:
+            st.markdown("**AI: off (using built-in rules)**")
+        st.caption("Concept prototype for a product case study. Not affiliated with Urban Company.")
 
 
 def _render_empty_home(today: date) -> None:
@@ -1050,18 +1062,25 @@ def main() -> None:
 
     if not st.session_state.get("nav"):
         st.session_state["nav"] = "My home"
-    page = (
-        st.segmented_control(
-            "Section",
-            ["My home", "Add a job", "Ask for help"],
-            selection_mode="single",
-            label_visibility="collapsed",
-            key="nav",
-        )
-        or "My home"
-    )
-
     jobs = get_jobs(st.session_state)
+    nav_col, save_col, info_col = st.columns([6, 1.35, 0.45], vertical_alignment="center")
+    with nav_col:
+        page = (
+            st.segmented_control(
+                "Section",
+                ["My home", "Add a job", "Ask for help"],
+                selection_mode="single",
+                label_visibility="collapsed",
+                key="nav",
+                width="stretch",
+            )
+            or "My home"
+        )
+    with save_col:
+        _render_save_popover(jobs, today)
+    with info_col:
+        _render_info_popover(llm)
+
     if page == "My home":
         saved_name = st.session_state.pop("saved_banner", None)
         if saved_name:
@@ -1076,7 +1095,6 @@ def main() -> None:
             _render_filled_home(jobs, today)
         else:
             _render_empty_home(today)
-        _render_diary_file(jobs, today, llm)
     elif page == "Add a job":
         _render_add_tab(jobs, today, llm)
     else:
