@@ -4,17 +4,22 @@ from __future__ import annotations
 
 from datetime import date
 import html
+import os
+from pathlib import Path
 
 import altair as alt
+from dotenv import load_dotenv
 import pandas as pd
 import streamlit as st
 
+from ai.guardrails import extract_paste, triage_problem
 from diary.checklist import MOVE_IN_ITEMS, suggested_due
 from diary.due import (
     CATEGORY_LABELS,
     CATEGORY_WHY,
     REMINDER_LABELS,
     coming_up,
+    prepare_job,
     status,
     timeline,
 )
@@ -34,6 +39,39 @@ _OVERDUE_OR_DUE = "#E8553F"
 _DUE_SOON = "#B7791F"
 _NOT_NEEDED = "#5A6577"
 _MUTED = "#6B7280"
+_SAFETY_LINE = "If anyone is in danger, call 112"
+_PASTE_HINT = (
+    "Paste a booking confirmation, invoice text "
+    "or a note like 'AC service done 12 Oct by Ravi from Urban Company, 30-day warranty'. "
+    "Don't paste addresses or phone numbers."
+)
+
+_CARD_TITLES = {
+    "safety": "Act now",
+    "covered": "Covered by warranty: go back to whoever did the job",
+    "self": "Do it yourself or ask the caretaker",
+    "wait": "It can wait",
+    "pro": "Needs a professional",
+    "off_topic": "I can only help with home upkeep",
+}
+_CARD_HEADLINES = {
+    "safety": "Safety now. Make the area safe before you try to fix anything.",
+    "covered": "Covered by warranty, go back to the original provider.",
+    "self": "Do it yourself or ask the caretaker. A professional is not needed yet.",
+    "wait": "It can wait. A slight problem like this does not need a professional yet.",
+    "pro": "Needs a professional. Nothing is booked from this diary.",
+    "off_topic": "I can only help with something wrong at home, such as upkeep or a service at home.",
+}
+_WATCH_LINES = {
+    "safety": "Watch the area from a safe distance. Do not switch anything on or off.",
+    "covered": "Watch the warranty end date, and go back to whoever did the job.",
+    "self": "Watch whether the simple check fixes it.",
+    "wait": "Watch whether it gets worse, happens all the time, or starts to smell or spark.",
+    "pro": "Watch whether it stops working completely. This diary does not book a visit.",
+    "off_topic": "This diary only watches home upkeep and at-home services.",
+}
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 _MARKER_COLOURS = {
     "Last done": _LAST_DONE,
@@ -208,21 +246,79 @@ def _render_move_in_checklist(today: date) -> None:
         st.success(saved_msg)
 
 
-def _render_job_form(jobs: list[dict], today: date) -> None:
-    editing_index = st.session_state.get("editing_index")
-    if editing_index is not None and not (0 <= editing_index < len(jobs)):
-        st.session_state["editing_index"] = None
+def _esc(value) -> str:
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def _checked(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _config_value(name: str) -> str:
+    """Secrets win when that key exists. A missing secrets file is ignored."""
+    try:
+        if name in st.secrets:
+            secret = str(st.secrets[name]).strip()
+            if secret:
+                return secret
+    except Exception:
+        pass
+    return os.environ.get(name, "").strip()
+
+
+def _llm_settings() -> dict:
+    key = _config_value("GROQ_API_KEY")
+    model = _config_value("GROQ_MODEL")
+    flag = _config_value("LLM_ENABLED")
+    enabled = bool(key and model) and flag.lower() not in {"false", "0", "no", "off"}
+    return {"api_key": key, "model": model, "enabled": enabled}
+
+
+def _render_job_form(
+    jobs: list[dict],
+    today: date,
+    *,
+    preset: dict | None = None,
+    preset_source: str | None = None,
+    preset_nonce: int = 0,
+) -> None:
+    paste_mode = preset is not None
+    if paste_mode:
         editing_index = None
+        editing_job = preset
+        key_prefix = f"paste_{preset_nonce}"
+        heading = "Check this job before saving"
+    else:
+        editing_index = st.session_state.get("editing_index")
+        if editing_index is not None and not (0 <= editing_index < len(jobs)):
+            st.session_state["editing_index"] = None
+            editing_index = None
 
-    editing_job = jobs[editing_index] if editing_index is not None else None
-    form_nonce = st.session_state.setdefault("form_nonce", 0)
-    key_prefix = f"edit_{editing_index}" if editing_index is not None else f"add_{form_nonce}"
+        editing_job = jobs[editing_index] if editing_index is not None else None
+        form_nonce = st.session_state.setdefault("form_nonce", 0)
+        key_prefix = f"edit_{editing_index}" if editing_index is not None else f"add_{form_nonce}"
+        heading = f"Edit job: {editing_job['item']}" if editing_job else "Add a job"
 
-    heading = f"Edit job: {editing_job['item']}" if editing_job else "Add a job"
+    if paste_mode:
+        source_label = (
+            "Read by AI" if preset_source == "ai" else "Read without AI (built-in rules)"
+        )
+        st.markdown(f"**{_esc(source_label)}**")
+        try:
+            preview_due = prepare_job(preset, today).get("due") or "no reminder"
+        except JobValidationError:
+            preview_due = "not calculated until date done is valid"
+        st.caption(
+            f"Due date stored on save: {preview_due}. Nothing is saved until you press Save."
+        )
     st.subheader(heading)
 
     default_item = editing_job["item"] if editing_job else ""
     default_cat = editing_job["category"] if editing_job else CATEGORIES[0]
+    if default_cat not in CATEGORIES:
+        default_cat = "other" if "other" in CATEGORIES else CATEGORIES[0]
     default_done = (
         parse_date(editing_job["date_done"], today)
         if editing_job and editing_job.get("date_done")
@@ -236,8 +332,10 @@ def _render_job_form(jobs: list[dict], today: date) -> None:
         else None
     )
     default_reminder = editing_job.get("reminder", "auto") if editing_job else "auto"
+    if default_reminder not in REMINDERS:
+        default_reminder = "auto"
     default_notes = editing_job.get("notes", "") if editing_job else ""
-    default_happy = bool(editing_job.get("happily_again", False)) if editing_job else False
+    default_happy = _checked(editing_job.get("happily_again", False)) if editing_job else False
 
     with st.form(f"job_form_{key_prefix}"):
         col1, col2 = st.columns(2)
@@ -288,12 +386,27 @@ def _render_job_form(jobs: list[dict], today: date) -> None:
 
         btn_col1, btn_col2 = st.columns([1, 3])
         with btn_col1:
-            submitted = st.form_submit_button("Save changes" if editing_job else "Add job")
+            if paste_mode:
+                save_label = "Save"
+            elif editing_job:
+                save_label = "Save changes"
+            else:
+                save_label = "Add job"
+            submitted = st.form_submit_button(save_label)
         with btn_col2:
-            cancelled = st.form_submit_button("Cancel edit") if editing_job else False
+            if paste_mode:
+                cancelled = st.form_submit_button("Cancel")
+            elif editing_job:
+                cancelled = st.form_submit_button("Cancel edit")
+            else:
+                cancelled = False
 
     if cancelled:
-        st.session_state["editing_index"] = None
+        if paste_mode:
+            st.session_state["paste_draft"] = None
+            st.session_state["paste_source"] = None
+        else:
+            st.session_state["editing_index"] = None
         st.rerun()
 
     if submitted:
@@ -310,7 +423,12 @@ def _render_job_form(jobs: list[dict], today: date) -> None:
             "happily_again": happily_again,
         }
         try:
-            if editing_index is not None:
+            if paste_mode:
+                add_job(st.session_state, raw, today)
+                st.session_state["paste_draft"] = None
+                st.session_state["paste_source"] = None
+                st.session_state["paste_saved_msg"] = item.strip() or "Job"
+            elif editing_index is not None:
                 edit_job(st.session_state, editing_index, raw, today)
                 st.session_state["editing_index"] = None
             else:
@@ -453,9 +571,209 @@ def _render_whats_due_tab(jobs: list[dict], today: date) -> None:
             _render_due_card(job, today)
 
 
+def _service_to_look_for(route: str, text: str, job: dict | None) -> str:
+    if route in {"off_topic", "wait", "self"}:
+        return "none yet"
+    if job is not None:
+        return CATEGORY_LABELS.get(job["category"], str(job.get("category") or "a home service"))
+    lowered = f" {text.lower()} "
+    for needle, name in (
+        ("gas", "Gas safety"),
+        ("spark", "Electrical"),
+        ("shock", "Electrical"),
+        ("socket", "Electrical"),
+        ("switch", "Electrical"),
+        ("smoke", "A safety check"),
+        ("burning", "A safety check"),
+        ("not cooling", "AC service"),
+        ("air conditioner", "AC service"),
+        (" ac ", "AC service"),
+        ("geyser", "Geyser service"),
+        ("pest", "Pest control"),
+        ("tap", "Plumbing"),
+        ("drip", "Plumbing"),
+        ("leak", "Plumbing"),
+    ):
+        if needle in lowered:
+            return name
+    return "a home service"
+
+
+def _render_advice_card(card: dict) -> None:
+    result = card["result"]
+    route = result.get("route") or "off_topic"
+    title = _CARD_TITLES.get(route, _CARD_TITLES["off_topic"])
+    headline = result.get("message") if route == "off_topic" and result.get("message") else _CARD_HEADLINES.get(route, "")
+    steps = []
+    for step in (result.get("steps") or [])[:3]:
+        text = str(step).strip()
+        if text and text != _SAFETY_LINE:
+            steps.append(text)
+    source = (
+        "Answered by AI" if result.get("source") == "ai" else "Answered by the built-in rules"
+    )
+    border = _OVERDUE_OR_DUE if route == "safety" else _LAST_DONE
+    # Divs only. Streamlit lifts h3/p/ol out of a wrapper and drops its border.
+    step_html = "".join(
+        f'<div style="margin:0.2rem 0;">{index}. {_esc(step)}</div>'
+        for index, step in enumerate(steps[:3], start=1)
+    )
+    trusted = str(result.get("trusted_pro") or "").strip()
+    trusted_html = (
+        f'<div style="margin:0.45rem 0;">You noted you\'d happily have '
+        f"<b>{_esc(trusted)}</b> back.</div>"
+        if trusted
+        else ""
+    )
+    safety_html = (
+        f'<div style="margin:0.45rem 0;font-weight:700;">{_esc(_SAFETY_LINE)}</div>'
+        if route == "safety"
+        else ""
+    )
+    st.markdown(
+        (
+            f'<div style="border:1px solid #E6E8EC;border-left:6px solid {border};'
+            f'border-radius:12px;padding:0.9rem 1rem;margin:0.5rem 0;">'
+            f'<div style="font-size:1.35rem;font-weight:700;margin-bottom:0.35rem;">{_esc(title)}</div>'
+            f'<div style="margin-bottom:0.5rem;">{_esc(headline)}</div>'
+            f"{step_html}"
+            f"<div style=\"margin:0.45rem 0;\">Service to look for: {_esc(card.get('service') or 'none yet')}</div>"
+            f"{trusted_html}"
+            f"<div style=\"margin:0.45rem 0;\">{_esc(_WATCH_LINES.get(route, _WATCH_LINES['off_topic']))}</div>"
+            f"{safety_html}"
+            f'<div style="color:{_MUTED};margin-top:0.35rem;">{_esc(source)}</div>'
+            f"</div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _render_paste_tab(today: date, llm: dict) -> None:
+    st.subheader("Paste a job")
+    st.caption(_PASTE_HINT)
+    saved_name = st.session_state.pop("paste_saved_msg", None)
+    if saved_name:
+        st.markdown(
+            f"<p>Saved <strong>{_esc(saved_name)}</strong> to your diary.</p>",
+            unsafe_allow_html=True,
+        )
+
+    with st.form("paste_read_form"):
+        note = st.text_area(
+            "Your note",
+            placeholder=_PASTE_HINT,
+            height=140,
+        )
+        read = st.form_submit_button("Read it")
+
+    if read:
+        if not str(note).strip():
+            st.warning("Paste a note first. Nothing was saved.")
+        else:
+            result = extract_paste(
+                str(note),
+                today,
+                api_key=llm["api_key"],
+                model=llm["model"],
+                enabled=llm["enabled"],
+            )
+            st.session_state["paste_nonce"] = st.session_state.get("paste_nonce", 0) + 1
+            if result.get("draft"):
+                st.session_state["paste_draft"] = result["draft"]
+                st.session_state["paste_source"] = result.get("source")
+                st.session_state["paste_miss"] = False
+            else:
+                st.session_state["paste_draft"] = None
+                st.session_state["paste_source"] = None
+                st.session_state["paste_miss"] = True
+            st.rerun()
+
+    if st.session_state.get("paste_miss") and not st.session_state.get("paste_draft"):
+        st.info("That note is not a home job, so nothing was filled in. The diary is unchanged.")
+
+    draft = st.session_state.get("paste_draft")
+    if draft:
+        _render_job_form(
+            get_jobs(st.session_state),
+            today,
+            preset=draft,
+            preset_source=st.session_state.get("paste_source"),
+            preset_nonce=st.session_state.get("paste_nonce", 0),
+        )
+
+
+def _selected_helper_job(choice: str | None, jobs: list[dict]) -> tuple[list[dict], dict | None]:
+    """None means the picker was left optional, so the whole diary is context."""
+    if choice is None:
+        return jobs, None
+    if choice == "none":
+        return [], None
+    index = int(choice)
+    if not 0 <= index < len(jobs):
+        return jobs, None
+    return [jobs[index]], jobs[index]
+
+
+def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
+    st.subheader("Something's wrong?")
+    st.caption("One honest answer. Nothing is booked, and the diary is not changed.")
+
+    labels = {"none": "Not in my diary"}
+    options = ["none"]
+    for index, job in enumerate(jobs):
+        key = str(index)
+        options.append(key)
+        labels[key] = f"{job['item']} ({CATEGORY_LABELS.get(job['category'], job['category'])})"
+
+    with st.form("helper_form"):
+        choice = st.selectbox(
+            "Which item?",
+            options=options,
+            index=None,
+            placeholder="Optional",
+            format_func=lambda key: labels.get(key, "Not in my diary"),
+        )
+        problem = st.text_area(
+            "What's happening?",
+            placeholder="For example: Bathroom tap drips slightly at night",
+            height=120,
+        )
+        asked = st.form_submit_button("Ask the helper")
+
+    if asked:
+        if not str(problem).strip():
+            st.warning("Describe what's happening.")
+        else:
+            context_jobs, picked = _selected_helper_job(choice, jobs)
+            result = triage_problem(
+                problem,
+                context_jobs,
+                today,
+                api_key=llm["api_key"],
+                model=llm["model"],
+                enabled=llm["enabled"],
+            )
+            st.session_state["helper_card"] = {
+                "result": result,
+                "service": _service_to_look_for(result.get("route") or "", problem, picked),
+            }
+            st.rerun()
+
+    card = st.session_state.get("helper_card")
+    if card:
+        _render_advice_card(card)
+
+
 def main() -> None:
     st.set_page_config(page_title="UC Home Diary", layout="wide")
     today = date.today()
+
+    llm = _llm_settings()
+    with st.sidebar:
+        if llm["enabled"]:
+            st.markdown("**AI: on**")
+        else:
+            st.markdown("**AI: off (using built-in rules)**")
 
     header_left, header_right = st.columns([3, 1])
     with header_left:
@@ -470,7 +788,9 @@ def main() -> None:
 
     jobs = get_jobs(st.session_state)
 
-    home_tab, due_tab = st.tabs(["Home", "What's due next"])
+    home_tab, due_tab, paste_tab, helper_tab = st.tabs(
+        ["Home", "What's due next", "Paste a job", "Something's wrong?"]
+    )
 
     with home_tab:
         _render_timeline(jobs, today)
@@ -483,6 +803,12 @@ def main() -> None:
 
     with due_tab:
         _render_whats_due_tab(jobs, today)
+
+    with paste_tab:
+        _render_paste_tab(today, llm)
+
+    with helper_tab:
+        _render_helper_tab(jobs, today, llm)
 
 
 if __name__ == "__main__":
