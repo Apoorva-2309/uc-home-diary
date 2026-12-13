@@ -343,19 +343,19 @@ def _load_example(day_iso: str) -> None:
     replace_with_example(st.session_state, date.fromisoformat(day_iso))
     st.session_state["from_example"] = True
     st.session_state["editing_index"] = None
-    st.session_state["nav"] = "My home"
+    st.session_state["nav"] = "My service record"
 
 
 def _clear_diary() -> None:
     st.session_state[JOBS_KEY] = []
     st.session_state["from_example"] = False
     st.session_state["editing_index"] = None
-    st.session_state["nav"] = "My home"
+    st.session_state["nav"] = "My service record"
 
 
 def _open_move_in() -> None:
     st.session_state["open_move_in"] = True
-    st.session_state["nav"] = "My home"
+    st.session_state["nav"] = "My service record"
 
 
 def _edit_at(index: int) -> None:
@@ -860,20 +860,15 @@ def _inject_layout() -> None:
           margin-top: 0 !important;
           margin-bottom: 0.35rem;
         }
-        .uc-steps {
-          display: flex;
-          gap: 12px;
-          margin: 0.75rem 0 1.75rem;
-        }
-        .uc-step {
-          flex: 1;
-          background: #F5F5F5;
-          color: #111111;
-          border-radius: 12px;
-          padding: 12px 16px;
-          font-size: 0.95rem;
-          font-weight: 600;
-          line-height: 1.4;
+        [data-testid="stMarkdownContainer"] p.uc-how {
+          color: #9E9E9E !important;
+          font-size: 13px !important;
+          font-weight: 400;
+          line-height: 1.45;
+          margin: 0.35rem 0 1.25rem;
+          padding: 0;
+          background: none;
+          border: none;
         }
         [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {
           background: #FFFFFF !important;
@@ -925,7 +920,6 @@ def _inject_layout() -> None:
         @media (max-width: 700px) {
           .block-container { padding-left: 0.75rem; padding-right: 0.75rem; }
           h1, .uc-title { font-size: 1.6rem; }
-          .uc-steps { flex-direction: column; }
           [data-testid="stHorizontalBlock"] { flex-direction: column; }
           [data-testid="stHorizontalBlock"] > div {
             width: 100% !important;
@@ -1001,6 +995,11 @@ def _render_info_popover(llm: dict) -> None:
 
 
 def _render_empty_home(today: date) -> None:
+    st.subheader("Your home's service record is empty")
+    st.write(
+        "It will list each service (AC, cleaning, pest control, salon…), "
+        "when it was done, and when it's next due."
+    )
     left, middle, right = st.columns(3)
     with left:
         st.button(
@@ -1060,45 +1059,44 @@ def main() -> None:
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     llm = _llm_settings()
     if st.session_state.pop("go_home", False):
-        st.session_state["nav"] = "My home"
+        st.session_state["nav"] = "My service record"
     _inject_layout()
 
     st.markdown('<h1 class="uc-title">UC Home Diary</h1>', unsafe_allow_html=True)
     st.caption("A simple memory for what was done in your home and when it's next due.")
+    st.write(
+        "Most people forget when the AC was last serviced or who fixed the tap. "
+        "Note each home service here once, and the app tells you what's due next "
+        "and who you'd call back. It never books anything or shows offers."
+    )
     st.markdown(
-        """
-        <div class="uc-steps">
-          <div class="uc-step">1. Add what was serviced</div>
-          <div class="uc-step">2. See what's due next</div>
-          <div class="uc-step">3. Ask when something breaks</div>
-        </div>
-        """,
+        '<p class="uc-how">How it works: 1 Add what was serviced → 2 See what\'s due next → 3 Ask when something breaks</p>',
         unsafe_allow_html=True,
     )
     _render_example_banner()
 
     if not st.session_state.get("nav"):
-        st.session_state["nav"] = "My home"
+        st.session_state["nav"] = "My service record"
     jobs = get_jobs(st.session_state)
     nav_col, save_col, info_col = st.columns([6, 1.35, 0.45], vertical_alignment="center")
     with nav_col:
         page = (
             st.segmented_control(
                 "Section",
-                ["My home", "Add a job", "Ask for help"],
+                ["My service record", "Add a job", "Ask for help"],
                 selection_mode="single",
                 label_visibility="collapsed",
                 key="nav",
                 width="stretch",
             )
-            or "My home"
+            or "My service record"
         )
     with save_col:
         _render_save_popover(jobs, today)
     with info_col:
         _render_info_popover(llm)
 
-    if page == "My home":
+    if page == "My service record":
         saved_name = st.session_state.pop("saved_banner", None)
         if saved_name:
             st.markdown(
