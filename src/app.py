@@ -113,10 +113,6 @@ _HELP_EXAMPLES = (
     "Bathroom tap drips slightly at night",
     "I smell gas near the geyser",
 )
-_DOTS_LINE = (
-    "Black dots are the last service. Red is overdue or due today. "
-    "Amber is coming soon. Grey is later. The dashed line is today."
-)
 
 
 def _due_swatch(status_label: str) -> str:
@@ -150,7 +146,6 @@ def _status_badge_html(status_label: str) -> str:
 
 
 def _render_timeline(jobs: list[dict], today: date) -> None:
-    st.caption(_DOTS_LINE)
     if not jobs:
         return
 
@@ -164,70 +159,143 @@ def _render_timeline(jobs: list[dict], today: date) -> None:
         st.info("None of your saved dates fall within the 6-month window around today.")
         return
 
-    df = pd.DataFrame(
-        [
+    rows = []
+    for index, event in enumerate(events):
+        last_done, next_due = _timeline_dates(event, jobs, today)
+        rows.append(
             {
-                "item": e["item"],
-                "kind": "Last done" if e["event"] == "Last done" else "Next due",
-                "swatch": "Last done" if e["event"] == "Last done" else _due_swatch(e["status"]),
-                "date": e["date"].isoformat(),
-                "date_label": _pretty(e["date"]),
-                "status": e["status"],
+                "row_id": index,
+                "item": event["item"],
+                "kind": "Last done" if event["event"] == "Last done" else "Next due",
+                "swatch": "Last done" if event["event"] == "Last done" else _due_swatch(event["status"]),
+                "date": event["date"].isoformat(),
+                "last_done": last_done,
+                "next_due": next_due,
+                "status": event["status"],
             }
-            for e in events
-        ]
-    )
+        )
+    df = pd.DataFrame(rows)
     today_df = pd.DataFrame([{"today": today_iso, "label": f"Today ({_pretty(view['today'])})"}])
+
+    _render_timeline_legend()
 
     x_scale = alt.Scale(domain=[start_iso, end_iso])
     color_scale = alt.Scale(
         domain=list(_MARKER_COLOURS),
         range=list(_MARKER_COLOURS.values()),
     )
+    dot = alt.selection_point(name="dot", on="click", nearest=True, fields=["row_id"])
 
     points = (
         alt.Chart(df)
-        .mark_circle(size=120)
+        .mark_circle(size=160, cursor="pointer")
         .encode(
             x=alt.X("date:T", scale=x_scale, title="Date"),
-            y=alt.Y("item:N", title="Item", sort=None),
+            y=alt.Y("item:N", title=None, sort=None),
             color=alt.Color("swatch:N", scale=color_scale, legend=None),
+            detail="row_id:O",
             tooltip=[
                 alt.Tooltip("item:N", title="Item"),
-                alt.Tooltip("kind:N", title="Marker"),
-                alt.Tooltip("date_label:N", title="Date"),
+                alt.Tooltip("last_done:N", title="Last done"),
+                alt.Tooltip("next_due:N", title="Next due"),
                 alt.Tooltip("status:N", title="Status"),
             ],
         )
+        .add_params(dot)
     )
 
     today_rule = (
         alt.Chart(today_df)
         .mark_rule(color="#111111", strokeDash=[5, 4], strokeWidth=2)
-        .encode(
-            x=alt.X("today:T", scale=x_scale),
-            tooltip=[alt.Tooltip("label:N", title="Reference")],
-        )
+        .encode(x=alt.X("today:T", scale=x_scale))
     )
 
-    today_label = (
-        alt.Chart(today_df)
-        .mark_text(align="left", dx=5, dy=-8, color="#111111", fontWeight="bold")
-        .encode(
-            x=alt.X("today:T", scale=x_scale),
-            text="label:N",
-        )
+    chart = (points + today_rule).properties(
+        height=max(180, 42 * df["item"].nunique() + 40)
     )
+    picked = st.altair_chart(
+        chart,
+        width="stretch",
+        on_select="rerun",
+        key="year_chart",
+    )
+    _render_tapped_dot(picked, df)
 
-    chart = (points + today_rule + today_label).properties(
-        height=max(180, 42 * df["item"].nunique() + 60)
+
+def _timeline_dates(event: dict, jobs: list[dict], today: date) -> tuple[str, str]:
+    """Pretty last-done and next-due dates for the job this dot belongs to."""
+    for job in jobs:
+        if str(job.get("item", "")) != event["item"]:
+            continue
+        done_raw = str(job.get("date_done") or "").strip()
+        due_raw = str(job.get("due") or "").strip()
+        done = parse_date(done_raw, today) if done_raw else None
+        due = parse_date(due_raw, today) if due_raw else None
+        is_done = event["event"] == "Last done" and done == event["date"]
+        is_due = event["event"] == "Due" and due == event["date"]
+        if is_done or is_due:
+            last_done = _pretty(done) if done else "not recorded"
+            next_due = _pretty(due) if due else "none"
+            return last_done, next_due
+    return "not recorded", "none"
+
+
+def _render_timeline_legend() -> None:
+    lines = (
+        (_LAST_DONE, "●", "Black dot: when it was last done"),
+        (_OVERDUE_OR_DUE, "●", "Red dot: overdue or due today"),
+        (_DUE_SOON, "●", "Amber dot: due soon"),
+        (_NOT_NEEDED, "●", "Grey dot: not needed yet"),
+        ("#111111", "┆", "Dashed line: today"),
     )
-    st.altair_chart(chart, width="stretch")
+    body = "".join(
+        (
+            '<div style="margin:0.15rem 0;line-height:1.45;">'
+            f'<span style="color:{colour};font-weight:700;">{mark}</span> '
+            f"{html.escape(words)}</div>"
+        )
+        for colour, mark, words in lines
+    )
+    st.markdown(
+        f'<div class="uc-legend">{body}</div>',
+        unsafe_allow_html=True,
+    )
+    st.caption("Tap a dot to see the dates.")
+
+
+def _render_tapped_dot(picked, df: pd.DataFrame) -> None:
+    points = []
+    selection = getattr(picked, "selection", None)
+    if selection is not None:
+        points = selection.get("dot") or []
+    if not points:
+        return
+    row_id = points[0].get("row_id")
+    try:
+        row_id = int(row_id)
+    except (TypeError, ValueError):
+        return
+    match = df[df["row_id"] == row_id]
+    if match.empty:
+        return
+    row = match.iloc[0]
+    st.markdown(
+        (
+            f"<p><b>{_esc(row['item'])}</b><br>"
+            f"Last done: {_esc(row['last_done'])}<br>"
+            f"Next due: {_esc(row['next_due'])}<br>"
+            f"{_esc(row['status'])}</p>"
+        ),
+        unsafe_allow_html=True,
+    )
 
 
 def _move_in_fields(today: date) -> None:
     checklist_nonce = st.session_state.setdefault("checklist_nonce", 0)
-    st.write("Tick only what yours needs. Nothing is booked.")
+    st.write(
+        "Tick the services your new home needs. Each one gets a suggested date "
+        "in your service record. Nothing is booked."
+    )
     move_in_date = st.date_input(
         "Move-in date",
         value=today,
@@ -859,6 +927,13 @@ def _inject_layout() -> None:
           line-height: 1.2;
           margin-top: 0 !important;
           margin-bottom: 0.35rem;
+        }
+        [data-testid="stMarkdownContainer"] .uc-legend {
+          color: #111111;
+          font-size: 16px;
+          line-height: 1.45;
+          margin: 0 0 0.5rem;
+          white-space: normal;
         }
         [data-testid="stMarkdownContainer"] p.uc-how {
           color: #9E9E9E !important;
