@@ -1066,16 +1066,11 @@ def _render_save_popover(jobs: list[dict], today: date) -> None:
 
 def _render_info_popover(llm: dict) -> None:
     with st.popover("About", icon=":material/info:"):
-        st.markdown("**How it works**")
-        st.markdown(
-            "1. Add what was serviced\n\n"
-            "2. See what's due next\n\n"
-            "3. Ask when something breaks"
-        )
         if llm["enabled"]:
             st.markdown("**AI: on**")
         else:
             st.markdown("**AI: off (using built-in rules)**")
+        st.write("Your diary stays in this browser session. Use Save / load to keep it.")
         st.caption("Concept prototype for a product case study. Not affiliated with Urban Company.")
 
 
