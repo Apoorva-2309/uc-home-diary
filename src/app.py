@@ -1063,7 +1063,7 @@ def main() -> None:
     _inject_layout()
 
     st.markdown('<h1 class="uc-title">UC Home Diary</h1>', unsafe_allow_html=True)
-    st.caption("A simple memory for what was done in your home and when it's next due.")
+    st.caption("A simple diary for what was done in your home and when it's next due.")
     st.write(
         "Most people forget when the AC was last serviced or who fixed the tap. "
         "Note each home service here once, and the app tells you what's due next "
