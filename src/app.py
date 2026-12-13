@@ -62,7 +62,7 @@ _CARD_HEADLINES = {
     "covered": "Covered by warranty, go back to the original provider.",
     "self": "Do it yourself or ask the caretaker. A professional is not needed yet.",
     "wait": "It can wait. A slight problem like this does not need a professional yet.",
-    "pro": "Needs a professional. Nothing is booked from this diary.",
+    "pro": "Needs a professional.",
     "off_topic": "I can only help with something wrong at home, such as upkeep or a service at home.",
 }
 _WATCH_LINES = {
@@ -704,31 +704,53 @@ def _render_filled_home(jobs: list[dict], today: date) -> None:
 
 
 def _service_to_look_for(route: str, text: str, job: dict | None) -> str:
-    if route in {"off_topic", "wait", "self"}:
+    if route in {"off_topic", "wait"}:
         return "none yet"
+    lowered = text.lower()
+    if route == "self":
+        if "rash" in lowered or "allerg" in lowered:
+            return "Doctor"
+        return "none yet"
+    named = _service_from_text(lowered)
+    if named:
+        return named
     if job is not None:
-        return CATEGORY_LABELS.get(job["category"], str(job.get("category") or "a home service"))
-    lowered = f" {text.lower()} "
+        return _service_from_text(str(job.get("item") or "")) or CATEGORY_LABELS.get(
+            job["category"], "none yet"
+        )
+    return "none yet"
+
+
+def _service_from_text(lowered: str) -> str:
     for needle, name in (
         ("gas", "Gas safety"),
-        ("spark", "Electrical"),
-        ("shock", "Electrical"),
-        ("socket", "Electrical"),
-        ("switch", "Electrical"),
-        ("smoke", "A safety check"),
-        ("burning", "A safety check"),
-        ("not cooling", "AC service"),
-        ("air conditioner", "AC service"),
-        (" ac ", "AC service"),
-        ("geyser", "Geyser service"),
+        ("cockroach", "Pest control"),
+        ("termite", "Pest control"),
         ("pest", "Pest control"),
-        ("tap", "Plumbing"),
-        ("drip", "Plumbing"),
-        ("leak", "Plumbing"),
+        ("mcb", "Electrician"),
+        ("tripping", "Electrician"),
+        ("power trip", "Electrician"),
+        ("wiring", "Electrician"),
+        ("spark", "Electrician"),
+        ("shock", "Electrician"),
+        ("fridge", "Fridge repair"),
+        ("washing", "Washing machine repair"),
+        ("purifier", "RO repair"),
+        ("tastes odd", "RO repair"),
+        ("geyser", "Geyser repair"),
+        ("chimney", "Chimney repair"),
+        ("air conditioner", "AC repair"),
+        ("not cooling", "AC repair"),
+        ("ac", "AC repair"),
+        ("drain", "Plumber"),
+        ("leak", "Plumber"),
+        ("tap", "Plumber"),
+        ("ceiling", "Plumber"),
+        ("drip", "Plumber"),
     ):
         if needle in lowered:
             return name
-    return "a home service"
+    return ""
 
 
 def _render_advice_card(card: dict) -> None:
@@ -774,6 +796,7 @@ def _render_advice_card(card: dict) -> None:
             f"{trusted_html}"
             f"<div style=\"margin:0.45rem 0;\">{_esc(_WATCH_LINES.get(route, _WATCH_LINES['off_topic']))}</div>"
             f"{safety_html}"
+            f'<div style="margin:0.45rem 0;">Nothing is booked from this diary.</div>'
             f'<div style="color:{_MUTED};margin-top:0.35rem;">{_esc(source)}</div>'
             f"</div>"
         ),
@@ -896,9 +919,12 @@ def _render_helper_tab(jobs: list[dict], today: date, llm: dict) -> None:
                 model=llm["model"],
                 enabled=llm["enabled"],
             )
+            named = str(result.get("service") or "").strip()
+            if not named or named == "a home service":
+                named = _service_to_look_for(result.get("route") or "", problem, picked)
             st.session_state["helper_card"] = {
                 "result": result,
-                "service": _service_to_look_for(result.get("route") or "", problem, picked),
+                "service": named if named != "a home service" else "none yet",
             }
             st.rerun()
 

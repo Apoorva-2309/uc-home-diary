@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Callable
+
+log = logging.getLogger("ai.client")
 
 # Every system prompt sent through this client must include these sentences.
 SYSTEM_RULES = (
@@ -34,20 +37,54 @@ def complete(
     is never hard-coded. A missing key, a missing model, LLM_ENABLED=false, a
     timeout, an error, or a body that is not a JSON object all return None.
     """
+    payload, _reason = complete_detailed(
+        user,
+        system=system,
+        api_key=api_key,
+        model=model,
+        enabled=enabled,
+        transport=transport,
+    )
+    return payload
+
+
+def complete_detailed(
+    user: str,
+    *,
+    system: str,
+    api_key: str | None = None,
+    model: str | None = None,
+    enabled: bool | str | None = None,
+    transport: Callable[..., str] | None = None,
+) -> tuple[dict | None, str]:
+    """Return a JSON object and, when there is none, a reason that never includes the key."""
+    key = ""
     try:
         if not _is_enabled(enabled):
-            return None
+            return None, "LLM is off"
         key = _setting(api_key, "GROQ_API_KEY")
         model_name = _setting(model, "GROQ_MODEL")
         if not key or not model_name:
-            return None
+            return None, "API key or model is missing"
         if transport is None:
             raw = _groq_complete(key, model_name, system, user)
         else:
             raw = transport(key, model_name, system, user)
-        return _as_object(raw)
-    except Exception:
-        return None
+        payload = _as_object(raw)
+        if payload is None:
+            return None, "model response was not a JSON object"
+        return payload, ""
+    except Exception as exc:
+        reason = _public_error(exc, key)
+        log.warning("Groq call failed: %s", reason)
+        return None, reason
+
+
+def _public_error(exc: BaseException, secret: str) -> str:
+    message = f"{type(exc).__name__}: {exc}"
+    if secret:
+        message = message.replace(secret, "[redacted]")
+    return message[:500]
 
 
 def _setting(value: str | None, env_name: str) -> str:

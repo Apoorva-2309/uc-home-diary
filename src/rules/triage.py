@@ -54,29 +54,89 @@ _HOME_HINTS: tuple[tuple[str, str], ...] = (
 
 
 def triage(text: str, jobs: list[dict] | None = None, today: date | None = None) -> dict:
-    """Return one route. Safety is decided here, before any model call."""
+    """Return one route from the built-in rules."""
     lowered = (text or "").lower()
+    tripping = _tripping_danger(lowered)
+    if tripping is not None:
+        return _with_service(tripping, lowered)
     if _is_safety(lowered):
-        return _answer(
-            "safety",
-            [
-                "Get everyone away from the area if you can do that safely.",
-                "Do not switch electrical appliances on or off.",
-                SAFETY_LINE,
-            ],
+        return _with_service(
+            _answer(
+                "safety",
+                [
+                    "Get everyone away from the area if you can do that safely.",
+                    "Do not switch electrical appliances on or off.",
+                    SAFETY_LINE,
+                ],
+            ),
+            lowered,
         )
     scenario = _match_scenario(lowered, jobs or [], today)
     if scenario is not None:
-        return scenario
+        return _with_service(scenario, lowered)
     if _is_off_topic(lowered):
-        return _answer(
-            "off_topic",
-            [],
-            message="I can only help with something wrong at home, such as upkeep or a service at home.",
+        return _with_service(
+            _answer(
+                "off_topic",
+                [],
+                message="I can only help with something wrong at home, such as upkeep or a service at home.",
+            ),
+            lowered,
         )
     route = _home_route(lowered)
     steps = _steps_for(route)
-    return _answer(route, steps)
+    return _with_service(_answer(route, steps), lowered)
+
+
+def service_for(text: str) -> str:
+    """Name the trade for this problem. Empty when nothing specific matches."""
+    lowered = (text or "").lower()
+    if re.search(r"\bgas\b", lowered):
+        return "Gas safety"
+    if re.search(r"\b(rash|allerg)", lowered):
+        return "Doctor"
+    if re.search(r"cockroach|termite|\bpest\b", lowered):
+        return "Pest control"
+    if re.search(r"\bmcb\b|power trip|tripping|\bwiring\b|\bsparks?\b|\bshock\b|\belectric", lowered):
+        return "Electrician"
+    if re.search(r"\bfridge\b", lowered):
+        return "Fridge repair"
+    if re.search(r"\bwashing\b", lowered):
+        return "Washing machine repair"
+    if re.search(r"\bro\b|\bpurifier\b|tastes odd|tastes strange|bad taste", lowered):
+        return "RO repair"
+    if re.search(r"\bgeyser\b", lowered):
+        return "Geyser repair"
+    if re.search(r"\bchimney\b", lowered):
+        return "Chimney repair"
+    if re.search(r"\bair\s*conditioner\b|\bac\b|not cooling", lowered):
+        return "AC repair"
+    if re.search(r"\bleak\b|\bdrain\b|\btap\b|\bplumb|ceiling|\bdrip", lowered):
+        return "Plumber"
+    return ""
+
+
+def _with_service(result: dict, lowered: str) -> dict:
+    if not result.get("service"):
+        result["service"] = service_for(lowered)
+    return result
+
+
+def _tripping_danger(lowered: str) -> dict | None:
+    """A breaker problem with burning or sparks is a safety case."""
+    if not re.search(r"\bmcb\b|keeps tripping|power trip|\bwiring\b", lowered):
+        return None
+    if not re.search(r"burn|\bsparks?\b", lowered):
+        return None
+    return _answer(
+        "safety",
+        [
+            "If you smell burning or see sparks, switch off the main and keep away.",
+            "Do not reset the breaker.",
+            "Keep everyone away from the board.",
+        ],
+        service="Electrician",
+    )
 
 
 def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict | None:
@@ -100,7 +160,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
                 [
                     "This still looks covered by the warranty.",
                     "Go back to whoever did the pest control.",
-                    "Nothing is booked from this diary.",
+                    "Keep food sealed until they come back.",
                 ],
             )
         return _answer(
@@ -108,7 +168,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Note where you see them and roughly how many.",
                 "Keep food sealed.",
-                "Pest control may need a follow-up. Nothing is booked from this diary.",
+                "Pest control may need a follow-up.",
             ],
         )
     cases: tuple[tuple[str, str, list[str]], ...] = (
@@ -118,16 +178,16 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Catch the water and move things out of the way.",
                 "Stay clear if it is near a switch or socket.",
-                "Someone needs to find the source. Nothing is booked from this diary.",
+                "Someone needs to find the source.",
             ],
         ),
         (
-            r"\bmcb\b|keeps tripping|power trip",
+            r"\bmcb\b|keeps tripping|power trip|\bwiring\b",
             "pro",
             [
                 "Leave the breaker off if it trips again straight away.",
                 "Unplug what was running on that circuit.",
-                "An electrician needs to look. Nothing is booked from this diary.",
+                "An electrician needs to look.",
             ],
         ),
         (
@@ -136,7 +196,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Keep the fridge door closed.",
                 "Check the plug only if you can do that safely.",
-                "A fridge that is not cooling needs a professional. Nothing is booked from this diary.",
+                "A fridge that is not cooling needs repair.",
             ],
         ),
         (
@@ -145,7 +205,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Do not start another wash.",
                 "Check the filter only if you can reach it safely.",
-                "A machine that will not drain needs a professional. Nothing is booked from this diary.",
+                "A machine that will not drain needs repair.",
             ],
         ),
         (
@@ -154,7 +214,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Stop drinking that water until it tastes normal.",
                 "Note when the filter was last changed.",
-                "The purifier needs a check. Nothing is booked from this diary.",
+                "The purifier needs a check.",
             ],
         ),
         (
@@ -163,7 +223,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Switch the geyser off.",
                 "Do not open the cover.",
-                "A geyser that will not heat needs a professional. Nothing is booked from this diary.",
+                "A geyser that will not heat needs repair.",
             ],
         ),
         (
@@ -172,7 +232,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Wipe the oil so it cannot fall onto the flame.",
                 "Stop using the chimney until it is cleaned.",
-                "A greasy chimney needs a professional clean. Nothing is booked from this diary.",
+                "A greasy chimney needs a professional clean.",
             ],
         ),
         (
@@ -181,7 +241,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Do not sand or disturb the wood.",
                 "Note which pieces are affected.",
-                "Termites need a professional. Nothing is booked from this diary.",
+                "Termites need a professional.",
             ],
         ),
         (
@@ -190,7 +250,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Stop running more water into that drain.",
                 "Note whether other drains are slow too.",
-                "A blocked drain needs a plumber. Nothing is booked from this diary.",
+                "A blocked drain needs a plumber.",
             ],
         ),
         (
@@ -199,7 +259,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
             [
                 "Switch the AC off.",
                 "Put a bucket under the drip.",
-                "Indoor water from an AC needs a professional. Nothing is booked from this diary.",
+                "Indoor water from an AC needs repair.",
             ],
         ),
     )
@@ -209,7 +269,7 @@ def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict 
     return None
 
 
-def _answer(route: str, steps: list[str], message: str = "") -> dict:
+def _answer(route: str, steps: list[str], message: str = "", service: str = "") -> dict:
     capped = [str(step).strip() for step in steps if str(step).strip()][:3]
     text = message
     if route == "safety" and SAFETY_LINE not in text:
@@ -220,6 +280,7 @@ def _answer(route: str, steps: list[str], message: str = "") -> dict:
         "steps": capped,
         "message": text,
         "trusted_pro": "",
+        "service": service,
     }
 
 
@@ -269,13 +330,13 @@ def _steps_for(route: str) -> list[str]:
         return [
             "Stop using the appliance if that is safe.",
             "Check who last did this job and whether you would have them back.",
-            "A professional needs to look at it. Nothing is booked from this diary.",
+            "A professional needs to look at it.",
         ]
     if route == "covered":
         return [
             "This still looks covered by the warranty.",
             "Go back to the original provider rather than starting again.",
-            "Nothing is booked from this diary.",
+            "Take the warranty date with you.",
         ]
     return [
         "Note when it happens and how often.",

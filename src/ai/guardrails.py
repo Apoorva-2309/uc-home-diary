@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from datetime import date
 
-from ai.client import _as_object, complete
+from ai.client import _as_object, complete_detailed
 from ai.extract import SYSTEM as EXTRACT_SYSTEM
 from ai.extract import user_message as extract_user_message
 from ai.triage import SYSTEM as TRIAGE_SYSTEM
@@ -16,12 +18,14 @@ from rules.triage import (
     ROUTES,
     SAFETY_LINE,
     match_job,
+    service_for,
     triage as rules_triage,
     warranty_active,
 )
 
+log = logging.getLogger("ai.guardrails")
+
 _BANNED = {"phone", "address", "price", "coupon", "invoice", "booking"}
-_KEEP_RULES = {"wait", "self"}
 
 
 def extract_paste(
@@ -34,7 +38,7 @@ def extract_paste(
     client=None,
 ) -> dict:
     """Return a confirmable draft. Nothing is saved. Source is ai or rules."""
-    payload = _ask(
+    payload, _reason = _ask(
         client,
         extract_user_message(text),
         EXTRACT_SYSTEM,
@@ -60,12 +64,12 @@ def triage_problem(
     enabled: bool | str | None = None,
     client=None,
 ) -> dict:
-    """Return one route. Safety and off-topic never call the model."""
+    """Return one route. When AI is on, the model is tried before the rules."""
     rules_result = rules_triage(text, jobs, today)
-    if rules_result["route"] in {"safety", "off_topic"}:
+    if not _use_model(enabled, client):
         return _finish(rules_result, "rules", text, jobs, today)
 
-    payload = _ask(
+    payload, reason = _ask(
         client,
         triage_user_message(text, jobs, today.isoformat()),
         TRIAGE_SYSTEM,
@@ -75,9 +79,8 @@ def triage_problem(
     )
     model_route = _normalise_route(payload.get("route")) if isinstance(payload, dict) else None
     if model_route is None:
-        return _finish(rules_result, "rules", text, jobs, today)
-
-    if model_route == "pro" and rules_result["route"] in _KEEP_RULES:
+        why = reason or "model JSON had no usable route"
+        log.warning("Ask for help fell back to the built-in rules: %s", _redact(why, api_key))
         return _finish(rules_result, "rules", text, jobs, today)
 
     steps = payload.get("steps") if isinstance(payload, dict) else []
@@ -89,6 +92,7 @@ def triage_problem(
         "steps": _cap(steps),
         "message": SAFETY_LINE if model_route == "safety" else "",
         "trusted_pro": "",
+        "service": rules_result.get("service") or service_for(text),
     }
     return _finish(chosen, "ai", text, jobs, today)
 
@@ -98,7 +102,8 @@ def _finish(result: dict, source: str, text: str, jobs: list[dict], today: date)
     job = match_job(text, jobs)
     if route == "pro" and warranty_active(job, today):
         route = "covered"
-    steps = _cap(result.get("steps") or [])
+    steps = _without_booking_line(result.get("steps") or [])
+    steps = _cap(steps)
     message = str(result.get("message") or "")
     if route == "safety" and SAFETY_LINE not in message:
         message = f"{message} {SAFETY_LINE}".strip()
@@ -114,10 +119,26 @@ def _finish(result: dict, source: str, text: str, jobs: list[dict], today: date)
         "steps": steps,
         "message": message,
         "trusted_pro": trusted,
+        "service": _service_label(result, route, text),
     }
 
 
-def _ask(client, user: str, system: str, api_key, model, enabled):
+def _use_model(enabled, client) -> bool:
+    """True when this call should try the LLM. A stand-in client counts as on."""
+    if enabled is False:
+        return False
+    if isinstance(enabled, str) and enabled.strip().lower() in {"false", "0", "no", "off"}:
+        return False
+    if client is not None:
+        return True
+    if enabled is None:
+        return True
+    if isinstance(enabled, str):
+        return enabled.strip().lower() not in {"", "false", "0", "no", "off"}
+    return bool(enabled)
+
+
+def _ask(client, user: str, system: str, api_key, model, enabled) -> tuple[dict | None, str]:
     try:
         if client is not None:
             payload = client.complete(
@@ -127,24 +148,58 @@ def _ask(client, user: str, system: str, api_key, model, enabled):
                 model=model,
                 enabled=enabled,
             )
+            reason = ""
         else:
-            payload = complete(
+            payload, reason = complete_detailed(
                 user,
                 system=system,
                 api_key=api_key,
                 model=model,
                 enabled=enabled,
             )
-    except Exception:
-        return None
+    except Exception as exc:
+        return None, _redact(f"{type(exc).__name__}: {exc}", api_key)
     if isinstance(payload, dict):
-        return payload
+        return payload, ""
     if isinstance(payload, str):
         try:
-            return _as_object(payload)
-        except Exception:
-            return None
-    return None
+            parsed = _as_object(payload)
+        except Exception as exc:
+            return None, _redact(f"{type(exc).__name__}: {exc}", api_key)
+        if isinstance(parsed, dict):
+            return parsed, ""
+        return None, reason or "model response was not valid JSON"
+    return None, reason or "model returned nothing"
+
+
+def _redact(text: str, secret: str | None) -> str:
+    cleaned = str(text)
+    if secret:
+        cleaned = cleaned.replace(str(secret), "[redacted]")
+    return cleaned[:500]
+
+
+_BOOKED_LINE = re.compile(r"\s*nothing is booked(?: from this diary)?\.?", re.IGNORECASE)
+
+
+def _without_booking_line(steps: list) -> list[str]:
+    cleaned = []
+    for step in steps:
+        text = _BOOKED_LINE.sub("", str(step)).strip(" .")
+        if text:
+            cleaned.append(text)
+    return cleaned
+
+
+def _service_label(result: dict, route: str, text: str) -> str:
+    service = str(result.get("service") or "").strip() or service_for(text)
+    if service == "a home service":
+        service = ""
+    if route in {"off_topic", "wait"}:
+        return "none yet"
+    if route == "self" and service != "Doctor":
+        return "none yet"
+    return service or "none yet"
 
 
 def _has_job_fields(payload: dict) -> bool:

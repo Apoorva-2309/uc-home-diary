@@ -17,6 +17,8 @@ SYSTEM = (
     + "pro means a professional is needed. "
     + "off_topic means the text is not about home upkeep or an at-home service. "
     + "Examples: water leaking from the ceiling is pro; an MCB that keeps tripping is pro; "
+    + "if an MCB, power trip, or wiring problem includes a burning smell or sparks, it is safety: "
+    + "switch off the main and keep away; "
     + "a fridge not cooling is pro; a washing machine not draining is pro; "
     + "RO water that tastes odd is pro; a geyser not heating is pro; "
     + "chimney oil dripping is pro; cockroaches after pest control are covered while the warranty is active, otherwise pro; "

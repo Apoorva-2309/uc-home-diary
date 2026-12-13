@@ -1,6 +1,7 @@
 """Rules, Groq client failures, and guardrails. No network and no Streamlit."""
 
 import ast
+import logging
 from datetime import date
 from pathlib import Path
 
@@ -114,8 +115,7 @@ def test_future_date_done_is_cleared():
     assert draft["date_done"] == ""
 
 
-def test_safety_routes_never_call_the_model():
-    fake = FakeClient({"route": "pro", "steps": ["Book someone"]})
+def test_safety_rules_hold_when_the_model_is_off_or_fails():
     cases = [
         "I smell gas near the geyser",
         "There is a gas smell in the kitchen",
@@ -128,13 +128,34 @@ def test_safety_routes_never_call_the_model():
         "Water near a switch",
     ]
     for text in cases:
-        fake.calls = 0
-        result = triage_problem(text, [], TODAY, client=fake, enabled=True)
+        result = triage_problem(text, [], TODAY, enabled=False)
         assert result["route"] == "safety", text
         assert result["source"] == "rules"
         assert SAFETY_LINE in result["message"]
         assert len(result["steps"]) <= 3
-        assert fake.calls == 0
+        assert "nothing is booked" not in " ".join(result["steps"]).lower()
+    failed = FakeClient(raises=True)
+    fallback = triage_problem(
+        "I smell gas near the geyser",
+        [],
+        TODAY,
+        client=failed,
+        enabled=True,
+    )
+    assert fallback["route"] == "safety"
+    assert fallback["source"] == "rules"
+    assert failed.calls == 1
+    answered = FakeClient({"route": "safety", "steps": ["Get everyone away."]})
+    used = triage_problem(
+        "I smell gas near the geyser",
+        [],
+        TODAY,
+        client=answered,
+        enabled=True,
+    )
+    assert used["source"] == "ai"
+    assert used["route"] == "safety"
+    assert answered.calls == 1
 
 
 def test_common_home_problems_use_rules_with_at_most_three_steps():
@@ -151,11 +172,37 @@ def test_common_home_problems_use_rules_with_at_most_three_steps():
         ("AC water is dripping indoors", "pro"),
         ("I have a rash after a salon service", "self"),
     ]
+    services = {
+        "Water is leaking from the ceiling": "Plumber",
+        "The MCB keeps tripping": "Electrician",
+        "The fridge is not cooling": "Fridge repair",
+        "The washing machine is not draining": "Washing machine repair",
+        "The RO water tastes odd": "RO repair",
+        "The geyser is not heating": "Geyser repair",
+        "Chimney oil is dripping": "Chimney repair",
+        "There are termites in the wood": "Pest control",
+        "The kitchen drain is blocked": "Plumber",
+        "AC water is dripping indoors": "AC repair",
+        "I have a rash after a salon service": "Doctor",
+    }
     for text, route in cases:
         result = triage_problem(text, [], TODAY, enabled=False)
         assert result["route"] == route, text
         assert result["source"] == "rules"
+        assert result["service"] == services[text]
         assert 1 <= len(result["steps"]) <= 3
+        assert all("nothing is booked" not in step.lower() for step in result["steps"])
+    wiring = triage_problem("The wiring keeps tripping", [], TODAY, enabled=False)
+    assert wiring["service"] == "Electrician"
+    danger = triage_problem(
+        "The MCB keeps tripping and I smell burning",
+        [],
+        TODAY,
+        enabled=False,
+    )
+    assert danger["route"] == "safety"
+    assert danger["service"] == "Electrician"
+    assert any("switch off the main and keep away" in step.lower() for step in danger["steps"])
     rash = triage_problem("I have a rash after a salon service", [], TODAY, enabled=False)
     assert any("wash" in step.lower() for step in rash["steps"])
     assert any("doctor" in step.lower() for step in rash["steps"])
@@ -244,18 +291,20 @@ def test_bad_client_falls_back_to_rules():
         assert fake.calls == 1
 
 
-def test_model_pro_is_overridden_when_rules_say_wait():
-    fake = FakeClient({"route": "pro", "steps": ["Call a professional now."]})
+def test_valid_model_json_is_used_before_the_rules():
+    fake = FakeClient({"route": "pro", "steps": ["Leave the breaker off."]})
     result = triage_problem(
-        "Bathroom tap drips slightly at night",
+        "MCB keeps tripping",
         [],
         TODAY,
         client=fake,
         enabled=True,
     )
-    assert result["route"] == "wait"
-    assert result["source"] == "rules"
+    assert result["route"] == "pro"
+    assert result["source"] == "ai"
+    assert result["service"] == "Electrician"
     assert fake.calls == 1
+    assert all("nothing is booked" not in step.lower() for step in result["steps"])
 
 
 def test_model_steps_are_capped_at_three():
@@ -277,10 +326,34 @@ def test_model_steps_are_capped_at_three():
     assert result["source"] == "ai"
 
 
-def test_off_topic_and_safety_do_not_call_a_client_for_weather():
-    fake = FakeClient({"route": "pro", "steps": ["Nope"]})
-    triage_problem("What is the weather in Paris?", [], TODAY, client=fake, enabled=True)
-    assert fake.calls == 0
+def test_off_topic_stays_on_rules_when_the_model_is_off():
+    weather = triage_problem("What is the weather in Paris?", [], TODAY, enabled=False)
+    assert weather["route"] == "off_topic"
+    assert weather["source"] == "rules"
+
+
+def test_fallback_logs_the_reason_without_the_key(caplog):
+    class LeakyClient(FakeClient):
+        def complete(self, user, *, system, api_key=None, model=None, enabled=None):
+            self.calls += 1
+            raise RuntimeError(f"rejected {api_key}")
+
+    fake = LeakyClient()
+    with caplog.at_level(logging.WARNING):
+        result = triage_problem(
+            "MCB keeps tripping",
+            [],
+            TODAY,
+            client=fake,
+            api_key="super-secret-key",
+            enabled=True,
+        )
+    assert result["source"] == "rules"
+    assert result["service"] == "Electrician"
+    assert fake.calls == 1
+    assert "fell back to the built-in rules" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "super-secret-key" not in caplog.text
 
 
 def test_client_returns_none_without_raising(monkeypatch):
