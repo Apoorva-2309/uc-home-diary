@@ -16,6 +16,12 @@ SYSTEM = (
     + "wait means it can wait. "
     + "pro means a professional is needed. "
     + "off_topic means the text is not about home upkeep or an at-home service. "
+    + "Examples: water leaking from the ceiling is pro; an MCB that keeps tripping is pro; "
+    + "a fridge not cooling is pro; a washing machine not draining is pro; "
+    + "RO water that tastes odd is pro; a geyser not heating is pro; "
+    + "chimney oil dripping is pro; cockroaches after pest control are covered while the warranty is active, otherwise pro; "
+    + "termites in wood are pro; a blocked drain is pro; AC water dripping indoors is pro; "
+    + "a rash after a salon service is self: stop, wash, and see a doctor if it spreads. "
     + "Return one JSON object with keys route and steps. steps is a list of at most 3 short strings. "
     + "Do not book anything. Do not mention prices, discounts, or offers."
 )

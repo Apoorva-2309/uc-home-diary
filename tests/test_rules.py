@@ -137,6 +137,61 @@ def test_safety_routes_never_call_the_model():
         assert fake.calls == 0
 
 
+def test_common_home_problems_use_rules_with_at_most_three_steps():
+    cases = [
+        ("Water is leaking from the ceiling", "pro"),
+        ("The MCB keeps tripping", "pro"),
+        ("The fridge is not cooling", "pro"),
+        ("The washing machine is not draining", "pro"),
+        ("The RO water tastes odd", "pro"),
+        ("The geyser is not heating", "pro"),
+        ("Chimney oil is dripping", "pro"),
+        ("There are termites in the wood", "pro"),
+        ("The kitchen drain is blocked", "pro"),
+        ("AC water is dripping indoors", "pro"),
+        ("I have a rash after a salon service", "self"),
+    ]
+    for text, route in cases:
+        result = triage_problem(text, [], TODAY, enabled=False)
+        assert result["route"] == route, text
+        assert result["source"] == "rules"
+        assert 1 <= len(result["steps"]) <= 3
+    rash = triage_problem("I have a rash after a salon service", [], TODAY, enabled=False)
+    assert any("wash" in step.lower() for step in rash["steps"])
+    assert any("doctor" in step.lower() for step in rash["steps"])
+    for phrase in (
+        "water leaking from the ceiling",
+        "MCB that keeps tripping",
+        "fridge not cooling",
+        "cockroaches after pest control",
+        "rash after a salon service",
+    ):
+        assert phrase in TRIAGE_SYSTEM
+
+
+def test_cockroaches_after_pest_control_follow_the_warranty():
+    covered_job = {
+        "item": "Pest control",
+        "category": "pest",
+        "warranty_end": "2027-01-11",
+        "happily_again": True,
+        "professional_name": "Asha",
+    }
+    covered = triage_problem(
+        "Cockroaches after pest control",
+        [covered_job],
+        TODAY,
+        enabled=False,
+    )
+    assert covered["route"] == "covered"
+    assert covered["trusted_pro"] == "Asha"
+    assert len(covered["steps"]) <= 3
+
+    later = triage_problem("Cockroaches after pest control", [], TODAY, enabled=False)
+    assert later["route"] == "pro"
+    assert later["source"] == "rules"
+
+
 def test_drip_waits_and_poem_is_off_topic():
     wait = triage_problem("Bathroom tap drips slightly at night", [], TODAY, enabled=False)
     assert wait["route"] == "wait"

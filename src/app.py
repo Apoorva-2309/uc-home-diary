@@ -935,6 +935,16 @@ def _inject_layout() -> None:
           margin: 0 0 0.5rem;
           white-space: normal;
         }
+        [data-testid="stMarkdownContainer"] p.uc-keep {
+          color: #111111 !important;
+          background: #F5F5F5;
+          border: 1px solid #E5E5E5;
+          border-radius: 12px;
+          padding: 12px 16px;
+          font-size: 16px;
+          line-height: 1.45;
+          margin: 0 0 1rem;
+        }
         [data-testid="stMarkdownContainer"] p.uc-how {
           color: #9E9E9E !important;
           font-size: 13px !important;
@@ -1172,6 +1182,12 @@ def main() -> None:
         _render_info_popover(llm)
 
     if page == "My service record":
+        if jobs:
+            st.markdown(
+                '<p class="uc-keep">Your diary isn\'t saved online. Refreshing clears it. '
+                "Use Save / load → Download to keep it.</p>",
+                unsafe_allow_html=True,
+            )
         saved_name = st.session_state.pop("saved_banner", None)
         if saved_name:
             st.markdown(

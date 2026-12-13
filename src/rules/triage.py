@@ -30,6 +30,8 @@ _SAFETY_PATTERNS = (
 )
 
 _HOME_HINTS: tuple[tuple[str, str], ...] = (
+    (r"\bcockroach", "pest"),
+    (r"\btermite", "pest"),
     (r"\bnot cooling\b|\bair\s*conditioner\b|\bac\b", "ac"),
     (r"\btap\b|\bdrip\b|\bplumb|\bleak\b", "plumb"),
     (r"\bgeyser\b", "geyser"),
@@ -63,6 +65,9 @@ def triage(text: str, jobs: list[dict] | None = None, today: date | None = None)
                 SAFETY_LINE,
             ],
         )
+    scenario = _match_scenario(lowered, jobs or [], today)
+    if scenario is not None:
+        return scenario
     if _is_off_topic(lowered):
         return _answer(
             "off_topic",
@@ -72,6 +77,136 @@ def triage(text: str, jobs: list[dict] | None = None, today: date | None = None)
     route = _home_route(lowered)
     steps = _steps_for(route)
     return _answer(route, steps)
+
+
+def _match_scenario(lowered: str, jobs: list[dict], today: date | None) -> dict | None:
+    """Specific problems with their own route and at most three steps."""
+    if re.search(r"\b(rash|allerg)", lowered) and re.search(
+        r"\b(salon|facial|wax|hair|service)\b", lowered
+    ):
+        return _answer(
+            "self",
+            [
+                "Stop and wash the area with plain water.",
+                "Do not continue the service or put anything else on the skin.",
+                "If the rash spreads, see a doctor.",
+            ],
+        )
+    if re.search(r"cockroach", lowered):
+        job = match_job(lowered, jobs)
+        if today is not None and warranty_active(job, today):
+            return _answer(
+                "covered",
+                [
+                    "This still looks covered by the warranty.",
+                    "Go back to whoever did the pest control.",
+                    "Nothing is booked from this diary.",
+                ],
+            )
+        return _answer(
+            "pro",
+            [
+                "Note where you see them and roughly how many.",
+                "Keep food sealed.",
+                "Pest control may need a follow-up. Nothing is booked from this diary.",
+            ],
+        )
+    cases: tuple[tuple[str, str, list[str]], ...] = (
+        (
+            r"ceiling",
+            "pro",
+            [
+                "Catch the water and move things out of the way.",
+                "Stay clear if it is near a switch or socket.",
+                "Someone needs to find the source. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"\bmcb\b|keeps tripping|power trip",
+            "pro",
+            [
+                "Leave the breaker off if it trips again straight away.",
+                "Unplug what was running on that circuit.",
+                "An electrician needs to look. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"fridge.{0,40}not cooling|not cooling.{0,40}fridge",
+            "pro",
+            [
+                "Keep the fridge door closed.",
+                "Check the plug only if you can do that safely.",
+                "A fridge that is not cooling needs a professional. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"not draining|won'?t drain|will not drain",
+            "pro",
+            [
+                "Do not start another wash.",
+                "Check the filter only if you can reach it safely.",
+                "A machine that will not drain needs a professional. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"tastes odd|tastes strange|bad taste",
+            "pro",
+            [
+                "Stop drinking that water until it tastes normal.",
+                "Note when the filter was last changed.",
+                "The purifier needs a check. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"geyser.{0,40}not heating|not heating.{0,40}geyser",
+            "pro",
+            [
+                "Switch the geyser off.",
+                "Do not open the cover.",
+                "A geyser that will not heat needs a professional. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"chimney.{0,40}(oil|drip|grease)|(oil|grease).{0,40}chimney",
+            "pro",
+            [
+                "Wipe the oil so it cannot fall onto the flame.",
+                "Stop using the chimney until it is cleaned.",
+                "A greasy chimney needs a professional clean. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"termite",
+            "pro",
+            [
+                "Do not sand or disturb the wood.",
+                "Note which pieces are affected.",
+                "Termites need a professional. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"blocked drain|drain is blocked|drain.{0,20}blocked",
+            "pro",
+            [
+                "Stop running more water into that drain.",
+                "Note whether other drains are slow too.",
+                "A blocked drain needs a plumber. Nothing is booked from this diary.",
+            ],
+        ),
+        (
+            r"(\bac\b|air\s*conditioner).{0,40}drip|drip.{0,30}indoor",
+            "pro",
+            [
+                "Switch the AC off.",
+                "Put a bucket under the drip.",
+                "Indoor water from an AC needs a professional. Nothing is booked from this diary.",
+            ],
+        ),
+    )
+    for pattern, route, steps in cases:
+        if re.search(pattern, lowered):
+            return _answer(route, steps)
+    return None
 
 
 def _answer(route: str, steps: list[str], message: str = "") -> dict:
@@ -103,6 +238,8 @@ def _is_off_topic(lowered: str) -> bool:
         "plumber", "electric", "fan", "warranty", "bathroom", "kitchen",
         "sofa", "clean", "salon", "wax", "facial", "pipe", "drain", "appliance",
         "filter", "service", "repair", "not working", "broken",
+        "ceiling", "mcb", "tripping", "termite", "cockroach", "rash", "allergy",
+        "oil", "indoor",
     )
     if any(word in lowered for word in home_words):
         return False
